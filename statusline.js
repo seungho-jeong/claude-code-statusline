@@ -31,6 +31,13 @@ const numEnv = (k, d) => {
     return Number.isFinite(n) ? n : d;
 };
 
+function isCompactCols() {
+    const raw = process.env.COLUMNS;
+    if (raw === undefined || raw.trim() === '') return false;
+    const cols = Number(raw);
+    return Number.isFinite(cols) && cols > 0 && cols < 65;
+}
+
 // Bar width: CCSL_BAR_WIDTH wins; otherwise 5 cells when the terminal
 // (COLUMNS, passed by CC) is narrower than 100 columns, else 10.
 function defaultBarWidth() {
@@ -247,16 +254,20 @@ function cacheDir() {
     return path.join(os.tmpdir(), `claude-code-statusline-${user}`);
 }
 
-function computeGitState(cwd) {
+function computeGitState(cwd, needFull = true) {
     const gitDir = gitSafe(cwd, ['rev-parse', '--git-dir']);
     if (gitDir === null) {
-        return { isRepo: false };
+        return { isRepo: false, full: true };
     }
 
     let branch = gitSafe(cwd, ['symbolic-ref', '--short', 'HEAD'])
         ?? gitSafe(cwd, ['rev-parse', '--abbrev-ref', 'HEAD'])
         ?? '';
     if (!branch || branch === 'HEAD') branch = 'detached';
+
+    if (!needFull) {
+        return { isRepo: true, branch, full: false };
+    }
 
     let wtFallback = '';
     if (gitDir.includes('/.git/worktrees/')) {
@@ -278,10 +289,10 @@ function computeGitState(cwd) {
         deleted = delMatch ? Number(delMatch[1]) : 0;
     }
 
-    return { isRepo: true, branch, wtFallback, dirtyFiles, added, deleted };
+    return { isRepo: true, branch, wtFallback, dirtyFiles, added, deleted, full: true };
 }
 
-function readGitState(cwd) {
+function readGitState(cwd, needFull = true) {
     const key = cwd.replace(/[^a-zA-Z0-9_-]/g, '_');
     const dir = cacheDir();
     const cacheFile = path.join(dir, `git-v2-${key}.cache`);
@@ -293,12 +304,14 @@ function readGitState(cwd) {
         if (ageSec < CACHE_TTL) {
             const cached = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
             if (cached && typeof cached.isRepo === 'boolean') {
-                return cached;
+                if (!cached.isRepo || cached.full || (!needFull && typeof cached.branch === 'string')) {
+                    return cached;
+                }
             }
         }
     } catch { /* miss or malformed JSON */ }
 
-    const state = computeGitState(cwd);
+    const state = computeGitState(cwd, needFull);
 
     // Best-effort atomic cache write (0700 perms on Unix; Windows ignores mode)
     try {
@@ -510,11 +523,82 @@ function extract(data) {
 }
 
 // ----------------------------------
+// Compact layout (0 < COLUMNS < 65) — 2-line minimal layout
+// ----------------------------------
+function abbrEffort(effort) {
+    const s = String(effort ?? '').trim().toLowerCase();
+    if (!s) return '';
+    const map = { low: 'L', medium: 'M', high: 'H', xhigh: 'XH', max: 'MX' };
+    return map[s] ?? s[0].toUpperCase();
+}
+
+function renderCompactLine1(cwd, gitState) {
+    let p = cwd;
+    const home = os.homedir();
+    if (home && (p === home || p.startsWith(home + path.sep) || p.startsWith(home + '/'))) {
+        p = '~' + p.slice(home.length);
+    }
+    const parsed = path.parse(p);
+    const base = parsed.base || p;
+    const gitPart = gitState.isRepo
+        ? `⎇ ${C.FG_YELLOW}${gitState.branch}${C.RESET}`
+        : `${C.FG_DIM}(no git repo)${C.RESET}`;
+    return `${C.FG_CYAN}${C.BOLD}${base}${C.RESET} ${C.FG_SEP}·${C.RESET} ${gitPart}`;
+}
+
+function renderCompactLine2(model, effort, ctxPct, cost, fivePct, fiveReset, weekPct) {
+    const abbr = abbrEffort(effort);
+    const modelSeg = `${C.FG_PINK}${model}${C.RESET}${abbr ? `${C.FG_MUTED}(${abbr})${C.RESET}` : ''}`;
+    const ctxBang = ctxPct >= CFG.FIRE_THRESHOLD ? '!' : '';
+    const ctxSeg = `${colorByPct(ctxPct)}${C.BOLD}${ctxPct}%${C.RESET}${ctxBang}`;
+    const csep = ` ${C.FG_SEP}·${C.RESET} `;
+
+    const ci = toCents(cost);
+    const cw = toCents(CFG.COST_WARN);
+    const cc = toCents(CFG.COST_CRIT);
+    let costColor, costBang = '';
+    if (ci < cw) costColor = C.FG_GREEN;
+    else if (ci < cc) costColor = C.FG_YELLOW;
+    else { costColor = C.FG_RED; costBang = '!'; }
+    const n = Number(cost);
+    const shown = Number.isFinite(n) ? n.toFixed(2) : '0.00';
+    const costSeg = `$${costColor}${C.BOLD}${shown}${C.RESET}${costBang}`;
+
+    let fiveSeg;
+    if (fivePct !== '' && fivePct !== null && fivePct !== undefined) {
+        const fiveRemainStr = formatRemaining(fiveReset);
+        const fiveMin = fiveRemainStr.match(/^(\d+)m$/);
+        const fiveBang = (fiveMin && Number(fiveMin[1]) <= CFG.LIMIT_WARN_MIN) ? '!' : '';
+        fiveSeg = `5h ${colorByPct(fivePct)}${fivePct}%${C.RESET}${fiveBang}`;
+    } else {
+        fiveSeg = `${C.FG_MUTED}5h --%${C.RESET}`;
+    }
+
+    let weekSeg;
+    if (weekPct !== '' && weekPct !== null && weekPct !== undefined) {
+        weekSeg = `W ${colorByPct(weekPct)}${weekPct}%${C.RESET}`;
+    } else {
+        weekSeg = `${C.FG_MUTED}W --%${C.RESET}`;
+    }
+
+    return `${modelSeg} ${ctxSeg}${csep}${costSeg}${csep}${fiveSeg}${csep}${weekSeg}`;
+}
+
+// ----------------------------------
 // Main — catch-all so CC never sees a half-written line on unexpected throws
 // ----------------------------------
 function main() {
     const data = parseInput();
     const f = extract(data);
+
+    if (isCompactCols()) {
+        const gitState = readGitState(f.cwd, false);
+        const out =
+            renderCompactLine1(f.cwd, gitState) + '\n' +
+            renderCompactLine2(f.model, f.effort, f.ctxPct, f.cost, f.fivePct, f.fiveReset, f.weekPct) + '\n';
+        process.stdout.write(out);
+        return;
+    }
 
     const out =
         renderLine1(f.cwd) + '\n' +

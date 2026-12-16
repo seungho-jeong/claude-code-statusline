@@ -7,15 +7,15 @@
 // Cross-platform (Win/Linux/macOS) port of statusline.sh. Runtime: Node ≥18.
 // Zero npm deps: only built-ins (fs, os, path, child_process).
 //
-// Layout (COLUMNS ≥ 65 or unset; 5-cell bars when 65 ≤ COLUMNS < 100):
+// Layout (COLUMNS ≥ CCSL_COMPACT_COLS or unset; 5-cell bars when < 100 cols):
 //   Line 1: Filesystem  — cwd (dim prefix + bold basename)
 //   Line 2: Git         — ⌥ worktree(conditional) · ⎇ branch · ✓/± status · PR?
 //   Line 3: AI          — ✦ model (effort?) · context bar pct · used/max · ⚡ cache? · @ tenancy?
 //   Line 4: Resources   — $ cost · Spend?(bar pct) · 5h bar pct (reset) · Week bar pct (reset)
 //
-// Compact layout (0 < COLUMNS < 65 — 2-line minimal, no bars):
-//   Line 1: Location    — basename · ⎇ branch | (no git repo)
-//   Line 2: Status      — model(effort?) ctx% · $cost · 5h % · W %
+// Compact layout (0 < COLUMNS < CCSL_COMPACT_COLS, default 65, <= 0 disables):
+//   Line 1: Location    — basename · ⎇ branch | (no git repo) (COLUMNS width-budgeted)
+//   Line 2: Status      — model(effort?) ctx% · $cost · 5h % · W % (normalized model, shrinks sep on overflow)
 // ============================================================================
 
 'use strict';
@@ -35,6 +35,7 @@ const numEnv = (k, d) => {
     return Number.isFinite(n) ? n : d;
 };
 
+const DEFAULT_COMPACT_COLS = 65;
 const NARROW_COLS = 100;
 
 function parseCols() {
@@ -42,10 +43,6 @@ function parseCols() {
     if (raw === undefined || raw.trim() === '') return null;
     const cols = Number(raw);
     return Number.isFinite(cols) && cols > 0 ? cols : null;
-}
-
-function isCompactCols(cols) {
-    return cols !== null && CFG.COMPACT_COLS > 0 && cols < CFG.COMPACT_COLS;
 }
 
 // Bar width: CCSL_BAR_WIDTH wins; otherwise 5 cells when the terminal
@@ -56,7 +53,7 @@ function defaultBarWidth() {
 }
 
 const CFG = {
-    COMPACT_COLS:   numEnv('CCSL_COMPACT_COLS', 65),
+    COMPACT_COLS:   numEnv('CCSL_COMPACT_COLS', DEFAULT_COMPACT_COLS),
     BAR_WIDTH:      numEnv('CCSL_BAR_WIDTH', defaultBarWidth()),
     CTX_WARN:       numEnv('CCSL_CTX_WARN', 50),
     CTX_CRIT:       numEnv('CCSL_CTX_CRIT', 80),
@@ -66,6 +63,10 @@ const CFG = {
     COST_CRIT:      process.env.CCSL_COST_CRIT ?? '5.0',
     GIT_TIMEOUT:    numEnv('CCSL_GIT_TIMEOUT', 1),
 };
+
+function isCompactCols(cols) {
+    return cols !== null && CFG.COMPACT_COLS > 0 && cols < CFG.COMPACT_COLS;
+}
 
 // ----------------------------------
 // ANSI colors

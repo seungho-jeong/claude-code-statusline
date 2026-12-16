@@ -27,6 +27,7 @@ Instead of pausing work for `/usage`, `/context`, or `claude auth status`, just 
 - **`$` cost**: cumulative for the session. Color shifts at $2 and $5, highlighted with `!` when exceeded.
 - **`Spend` limit**: usage bar, %, dollars spent / limit and time until reset. Shown only for seats behind a spend limit (Claude Code 2.1.251+; dollar figures 2.1.284+).
 - **cwd, `⎇` git**: working directory, branch with dirty state (plus `⌥` worktree when applicable, names over 24 chars shortened with `…`, and an open PR badge like `#12 approved`, `!12` for GitLab MRs). Vim mode is left to Claude Code's own `-- INSERT --` indicator.
+- **Compact screens (`COLUMNS` < 65)**: on mobile or terminals narrower than 65 columns, drops all bars and switches to a 2-line minimal layout — folder basename and `⎇` branch on line 1, and `Opus 4.7(H) 64% · $3.40 · 5h 54% · W 14%` on line 2.
 
 ## Install
 
@@ -115,7 +116,7 @@ Every threshold can be overridden via `CCSL_*` environment variables.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CCSL_BAR_WIDTH` | `10` (`5` when `COLUMNS` < 100) | Bar cell count. Auto-shrinks on narrow terminals unless set explicitly |
+| `CCSL_BAR_WIDTH` | `10` (`5` when `65 ≤ COLUMNS < 100`) | Bar cell count. Auto-shrinks on narrow terminals unless set explicitly; ignored when `0 < COLUMNS < 65` (2-line barless layout wins) |
 | `CCSL_CTX_WARN` | `50` | Context % yellow threshold |
 | `CCSL_CTX_CRIT` | `80` | Context % red threshold |
 | `CCSL_FIRE_THRESHOLD` | `90` | Context `!` threshold |
@@ -146,6 +147,7 @@ Example: `CCSL_CTX_WARN=30 claude`
 ./tests/integration-worktree.sh         # ⌥ worktree name truncation
 ./tests/integration-pr-badge.sh         # PR / MR badge on Line 2
 ./tests/integration-narrow.sh           # bar width follows COLUMNS unless CCSL_BAR_WIDTH is set
+./tests/integration-compact.sh          # 2-line minimal layout when 0 < COLUMNS < 65 + cache isolation
 ./tests/integration-tenancy.sh          # @ personal/team from organizationType + seatTier
 ```
 

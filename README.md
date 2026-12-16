@@ -27,6 +27,7 @@
 - **`$` 비용**: 세션 누적 비용. $2와 $5에서 색이 바뀌고 $5를 넘으면 `!`를 붙입니다.
 - **`Spend` 한도**: 사용률 bar와 %, 사용 금액/한도 금액, 리셋까지 남은 시간. 지출 한도가 설정된 계정에서만 나타납니다(Claude Code 2.1.251 이상, 금액은 2.1.284 이상).
 - **cwd, `⎇` git**: 현재 디렉터리, 브랜치, 변경 사항 유무. worktree 안이면 `⌥`와 이름을 붙이고(24자를 넘으면 `…`로 줄임), 열린 PR이 있으면 `#12 approved` 같은 배지를 붙입니다(GitLab MR은 `!12`). vim 모드는 Claude Code가 기본으로 그리는 `-- INSERT --`에 맡기고 따로 표시하지 않습니다.
+- **좁은 화면 (`COLUMNS` < 65)**: 모바일이나 폭이 65칸보다 좁은 터미널에서는 bar를 빼고 2줄로 줄여 그립니다. 첫째 줄에는 현재 폴더 이름과 `⎇` 브랜치만, 둘째 줄에는 `Opus 4.7(H) 64% · $3.40 · 5h 54% · W 14%`처럼 핵심 숫자만 남깁니다.
 
 ## 설치
 
@@ -98,7 +99,7 @@ curl -fsSL https://raw.githubusercontent.com/seungho-jeong/claude-code-statuslin
 
 | 변수 | 기본값 | 의미 |
 |---|---|---|
-| `CCSL_BAR_WIDTH` | `10` (`COLUMNS` < 100이면 `5`) | bar 칸 수. 따로 지정하지 않으면 좁은 터미널에서 자동으로 줄어듭니다 |
+| `CCSL_BAR_WIDTH` | `10` (`65 ≤ COLUMNS < 100`이면 `5`) | bar 칸 수. 따로 지정하지 않으면 좁은 터미널에서 5칸으로 줄고, `0 < COLUMNS < 65`에서는 이 값과 관계없이 bar 없는 2줄 레이아웃으로 바뀝니다 |
 | `CCSL_CTX_WARN` | `50` | 컨텍스트 %가 노란색으로 바뀌는 기준 |
 | `CCSL_CTX_CRIT` | `80` | 컨텍스트 %가 빨간색으로 바뀌는 기준 |
 | `CCSL_FIRE_THRESHOLD` | `90` | 컨텍스트에 `!`를 붙이는 기준 |
@@ -129,6 +130,7 @@ curl -fsSL https://raw.githubusercontent.com/seungho-jeong/claude-code-statuslin
 ./tests/integration-worktree.sh         # ⌥ worktree 이름 줄이기
 ./tests/integration-pr-badge.sh         # 2번째 줄 PR / MR 배지
 ./tests/integration-narrow.sh           # COLUMNS에 따른 bar 폭, CCSL_BAR_WIDTH 우선
+./tests/integration-compact.sh          # 0 < COLUMNS < 65 2줄 미니멀 레이아웃과 캐시 분리
 ./tests/integration-tenancy.sh          # @ 개인/팀 구분 (organizationType + seatTier)
 ```
 

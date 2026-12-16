@@ -639,6 +639,8 @@ function extract(data) {
 const COMPACT_BASE_RATIO = 0.4;
 const COMPACT_GIT_OVERHEAD = visibleWidth(COMPACT_SEP + formatBranch(''));
 const COMPACT_NOGIT_OVERHEAD = visibleWidth(COMPACT_SEP + NO_GIT_SEG);
+const COMPACT_CTX_TAG_RE = /\s*(?:\[\s*\d+(?:\.\d+)?\s*[kKmM](?:\s+context)?\s*\]|\(\s*\d+(?:\.\d+)?\s*[kKmM](?:\s+context)?\s*\))/gi;
+const COMPACT_CLAUDE_PREFIX_RE = /^Claude\s+/i;
 
 function abbrEffort(effort) {
     const s = String(effort ?? '').trim().toLowerCase();
@@ -689,11 +691,10 @@ function renderCompactLine1(cwd, gitState, cols) {
 function normalizeCompactModel(model) {
     const trimmed = String(model ?? '').trim();
     const stripped = trimmed
-        .replace(/\s*\[\s*\d+(?:\.\d+)?\s*[kKmM](?:\s+context)?\s*\]/g, '')
-        .replace(/\s*\(\s*\d+(?:\.\d+)?\s*[kKmM](?:\s+context)?\s*\)/g, '')
+        .replace(COMPACT_CTX_TAG_RE, '')
         .replace(/\s{2,}/g, ' ')
         .trim()
-        .replace(/^Claude\s+/i, '')
+        .replace(COMPACT_CLAUDE_PREFIX_RE, '')
         .trim();
     return stripped || trimmed || 'Claude';
 }

@@ -145,6 +145,77 @@ function pad3(n) {
     return String(n).padStart(3, ' ');
 }
 
+const ANSI_RE = /\x1b\[[0-9;]*m/g;
+
+function stripAnsi(str) {
+    return String(str).replace(ANSI_RE, '');
+}
+
+function charWidth(cp) {
+    if (cp < 0x20 || (cp >= 0x7f && cp < 0xa0)) return 0;
+    if ((cp >= 0x0300 && cp <= 0x036f) || (cp >= 0xfe00 && cp <= 0xfe0f) || cp === 0x200d) return 0;
+    if (
+        (cp >= 0x1100 && cp <= 0x115f) ||
+        (cp >= 0x2329 && cp <= 0x232a) ||
+        (cp >= 0x2e80 && cp <= 0x303e) ||
+        (cp >= 0x3040 && cp <= 0x33ff) ||
+        (cp >= 0x3400 && cp <= 0x4dbf) ||
+        (cp >= 0x4e00 && cp <= 0xa4cf) ||
+        (cp >= 0xa960 && cp <= 0xa97f) ||
+        (cp >= 0xac00 && cp <= 0xd7a3) ||
+        (cp >= 0xf900 && cp <= 0xfaff) ||
+        (cp >= 0xfe10 && cp <= 0xfe19) ||
+        (cp >= 0xfe30 && cp <= 0xfe6f) ||
+        (cp >= 0xff00 && cp <= 0xff60) ||
+        (cp >= 0xffe0 && cp <= 0xffe6) ||
+        (cp >= 0x1f300 && cp <= 0x1f9ff) ||
+        (cp >= 0x20000 && cp <= 0x3fffd)
+    ) {
+        return 2;
+    }
+    return 1;
+}
+
+function visibleWidth(str) {
+    const plain = stripAnsi(str);
+    let w = 0;
+    for (const ch of plain) {
+        w += charWidth(ch.codePointAt(0));
+    }
+    return w;
+}
+
+function truncateRight(str, maxCols) {
+    if (visibleWidth(str) <= maxCols) return str;
+    if (maxCols <= 1) return '…';
+    const limit = maxCols - 1;
+    let out = '';
+    let w = 0;
+    for (const ch of str) {
+        const cw = charWidth(ch.codePointAt(0));
+        if (w + cw > limit) break;
+        out += ch;
+        w += cw;
+    }
+    return out + '…';
+}
+
+function truncateLeft(str, maxCols) {
+    if (visibleWidth(str) <= maxCols) return str;
+    if (maxCols <= 1) return '…';
+    const limit = maxCols - 1;
+    const chars = Array.from(str);
+    let w = 0;
+    let start = chars.length;
+    for (let i = chars.length - 1; i >= 0; i--) {
+        const cw = charWidth(chars[i].codePointAt(0));
+        if (w + cw > limit) break;
+        w += cw;
+        start = i;
+    }
+    return '…' + chars.slice(start).join('');
+}
+
 // ----------------------------------
 // Stdin — synchronous read, non-blocking fallback.
 // CC sends a bounded JSON payload and closes the pipe, so readFileSync(0)
@@ -559,15 +630,36 @@ function abbrEffort(effort) {
     return EFFORT_ABBR[s] ?? s[0].toUpperCase();
 }
 
-function renderCompactLine1(cwd, gitState) {
+function renderCompactLine1(cwd, gitState, cols) {
     let p = cwd;
     const home = os.homedir();
     if (home && (p === home || p.startsWith(home + path.sep) || p.startsWith(home + '/'))) {
         p = '~' + p.slice(home.length);
     }
-    const base = path.parse(p).base || p;
-    const gitPart = gitState.isRepo ? formatBranch(gitState.branch) : NO_GIT_SEG;
-    return `${C.FG_CYAN}${C.BOLD}${base}${C.RESET}${COMPACT_SEP}${gitPart}`;
+    let base = path.parse(p).base || p;
+    if (gitState.isRepo) {
+        let branch = gitState.branch;
+        const baseW = visibleWidth(base);
+        const branchW = visibleWidth(branch);
+        if (cols && baseW + 5 + branchW > cols) {
+            const avail = cols - 5;
+            if (avail <= 0) {
+                base = '…';
+                branch = '…';
+            } else {
+                const baseCap = Math.floor(cols * 0.4);
+                const baseBudget = Math.max(1, Math.min(Math.max(baseCap, avail - branchW), baseW, Math.max(1, avail - 1)));
+                base = truncateRight(base, baseBudget);
+                const branchBudget = Math.max(1, avail - visibleWidth(base));
+                branch = truncateLeft(branch, branchBudget);
+            }
+        }
+        return `${C.FG_CYAN}${C.BOLD}${base}${C.RESET}${COMPACT_SEP}${formatBranch(branch)}`;
+    }
+    if (cols && visibleWidth(base) + 16 > cols) {
+        base = truncateRight(base, Math.max(1, cols - 16));
+    }
+    return `${C.FG_CYAN}${C.BOLD}${base}${C.RESET}${COMPACT_SEP}${NO_GIT_SEG}`;
 }
 
 function renderCompactLine2(model, effort, ctxPct, cost, fivePct, fiveReset, weekPct) {
@@ -600,7 +692,7 @@ function main() {
     if (isCompactCols()) {
         const gitState = readGitState(f.cwd, false);
         const out =
-            renderCompactLine1(f.cwd, gitState) + '\n' +
+            renderCompactLine1(f.cwd, gitState, parseCols()) + '\n' +
             renderCompactLine2(f.model, f.effort, f.ctxPct, f.cost, f.fivePct, f.fiveReset, f.weekPct) + '\n';
         process.stdout.write(out);
         return;

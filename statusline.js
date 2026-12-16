@@ -686,9 +686,21 @@ function renderCompactLine1(cwd, gitState, cols) {
     return `${C.FG_CYAN}${C.BOLD}${base}${C.RESET}${COMPACT_SEP}${gitPart}`;
 }
 
+function normalizeCompactModel(model) {
+    const trimmed = String(model ?? '').trim();
+    const stripped = trimmed
+        .replace(/\s*\[\s*\d+(?:\.\d+)?\s*[kKmM](?:\s+context)?\s*\]/g, '')
+        .replace(/\s*\(\s*\d+(?:\.\d+)?\s*[kKmM](?:\s+context)?\s*\)/g, '')
+        .replace(/\s{2,}/g, ' ')
+        .trim()
+        .replace(/^Claude\s+/i, '')
+        .trim();
+    return stripped || trimmed || 'Claude';
+}
+
 function renderCompactLine2(model, effort, ctxPct, cost, fivePct, fiveReset, weekPct) {
     const abbr = abbrEffort(effort);
-    const modelSeg = `${C.FG_PINK}${model}${C.RESET}${abbr ? `${C.FG_MUTED}(${abbr})${C.RESET}` : ''}`;
+    const modelSeg = `${C.FG_PINK}${normalizeCompactModel(model)}${C.RESET}${abbr ? `${C.FG_MUTED}(${abbr})${C.RESET}` : ''}`;
     const ctxBang = ctxPct >= CFG.FIRE_THRESHOLD ? '!' : '';
     const ctxSeg = `${colorByPct(ctxPct)}${C.BOLD}${ctxPct}%${C.RESET}${ctxBang}`;
 

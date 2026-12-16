@@ -259,5 +259,115 @@ assert_4line_untouched "4-line mode untouched: COLUMNS=80" \
 assert_4line_untouched "4-line mode untouched: COLUMNS unset" \
     "$REPO_BOTH_LONG" "phase1-log-standardization" "$LONG_BRANCH"
 
+# ============================================================================
+# Step 3 (E-3): Compact Mode Model Name Tag Normalization
+# ============================================================================
+E3_RESET_2H=$(node -e 'process.stdout.write(String(Math.floor(Date.now() / 1000) + 7200))')
+E3_OUT="$TMP/out.e3"
+
+e3_make_json() {
+    local model_name="$1" effort_field="${2:-}"
+    printf '{"model":{"display_name":"%s"}%s,"workspace":{"current_dir":"%s"},"context_window":{"used_percentage":34,"total_input_tokens":68000,"context_window_size":200000},"cost":{"total_cost_usd":1.23},"rate_limits":{"five_hour":{"used_percentage":22,"resets_at":%s},"seven_day":{"used_percentage":12}}}' \
+        "$model_name" "$effort_field" "$NOGIT_LONG" "$E3_RESET_2H"
+}
+
+assert_e3_compact_model() {
+    local label="$1" input_name="$2" want_name="$3" effort_field="${4:-}" want_effort="${5:-}"
+    local json rc lc
+    json=$(e3_make_json "$input_name" "$effort_field")
+    run_fresh "$json" "$E3_OUT" COLUMNS=50
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+        bad "$label" "expected exit 0, got $rc"
+        return
+    fi
+    lc=$(line_count "$E3_OUT")
+    if [ "$lc" != "2" ]; then
+        bad "$label" "expected 2 lines, got $lc"
+        return
+    fi
+    assert_eq "$label" \
+        "${want_name}${want_effort} 34% · \$1.23 · 5h 22% · W 12%" \
+        "$(plain_line "$E3_OUT" 2)"
+}
+
+assert_e3_4line_model() {
+    local label="$1" input_name="$2"
+    shift 2
+    local json rc lc l3
+    json=$(e3_make_json "$input_name")
+    run_fresh "$json" "$E3_OUT" "$@"
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+        bad "$label" "expected exit 0, got $rc"
+        return
+    fi
+    lc=$(line_count "$E3_OUT")
+    if [ "$lc" != "4" ]; then
+        bad "$label" "expected 4 lines, got $lc"
+        return
+    fi
+    l3=$(plain_line "$E3_OUT" 3)
+    case "$l3" in
+        *"✦ $input_name"*) ok "$label" ;;
+        *) bad "$label" "Line 3 missing '✦ $input_name': got '$l3'" ;;
+    esac
+}
+
+# 3.1 Bracket context-size tags removed (plain & exact ANSI)
+E3_ANSI_JSON=$(e3_make_json "Sonnet 4.6 [1M]" ',"effort":{"level":"high"}')
+run_fresh "$E3_ANSI_JSON" "$E3_OUT" COLUMNS=50
+assert_eq "e3 bracket tag + effort: Sonnet 4.6 [1M] (H) plain" \
+    "Sonnet 4.6(H) 34% · \$1.23 · 5h 22% · W 12%" \
+    "$(plain_line "$E3_OUT" 2)"
+assert_eq_ansi "e3 bracket tag + effort: Sonnet 4.6 [1M] (H) exact ANSI" \
+    $'\x1b[38;5;218mSonnet 4.6\x1b[0m\x1b[38;5;246m(H)\x1b[0m \x1b[38;5;114m\x1b[1m34%\x1b[0m \x1b[38;5;242m·\x1b[0m $\x1b[38;5;114m\x1b[1m1.23\x1b[0m \x1b[38;5;242m·\x1b[0m 5h \x1b[38;5;114m22%\x1b[0m \x1b[38;5;242m·\x1b[0m W \x1b[38;5;114m12%\x1b[0m' \
+    "$(raw_line "$E3_OUT" 2)"
+
+assert_e3_compact_model "e3 bracket tag: Opus 4.7 [200k]" \
+    "Opus 4.7 [200k]" "Opus 4.7"
+
+# 3.2 Parenthetical context-size tags removed
+assert_e3_compact_model "e3 paren tag: Opus 4.6 (1M context)" \
+    "Opus 4.6 (1M context)" "Opus 4.6"
+assert_e3_compact_model "e3 paren tag: Sonnet 4.6 (200k context)" \
+    "Sonnet 4.6 (200k context)" "Sonnet 4.6"
+
+# 3.3 Leading 'Claude ' prefix removed (version numbers kept)
+assert_e3_compact_model "e3 prefix: Claude Opus 4.7" \
+    "Claude Opus 4.7" "Opus 4.7"
+assert_e3_compact_model "e3 prefix: Claude 3.5 Sonnet" \
+    "Claude 3.5 Sonnet" "3.5 Sonnet"
+
+# 3.4 Combined prefix + context tags removed
+assert_e3_compact_model "e3 combined: Claude Sonnet 4.6 [1M]" \
+    "Claude Sonnet 4.6 [1M]" "Sonnet 4.6"
+assert_e3_compact_model "e3 combined: Claude Opus 4.7 (1M context)" \
+    "Claude Opus 4.7 (1M context)" "Opus 4.7"
+assert_e3_compact_model "e3 combined: Claude Sonnet 4.6 [1M] (1M context)" \
+    "Claude Sonnet 4.6 [1M] (1M context)" "Sonnet 4.6"
+
+# 3.5 Fallback 'Claude' preserved (never collapses to empty string)
+assert_e3_compact_model "e3 fallback: Claude" \
+    "Claude" "Claude"
+assert_e3_compact_model "e3 fallback: Claude [1M]" \
+    "Claude [1M]" "Claude"
+assert_e3_compact_model "e3 fallback: Claude (1M context)" \
+    "Claude (1M context)" "Claude"
+
+# 3.6 Non-context parens & plain model names untouched
+assert_e3_compact_model "e3 untouched: Custom (beta)" \
+    "Custom (beta)" "Custom (beta)"
+assert_e3_compact_model "e3 untouched: Fable 5.2" \
+    "Fable 5.2" "Fable 5.2"
+
+# 3.7 4-line mode 100% untouched
+assert_e3_4line_model "e3 4-line untouched (Narrow COLUMNS=80): Sonnet 4.6 [1M]" \
+    "Sonnet 4.6 [1M]" COLUMNS=80
+assert_e3_4line_model "e3 4-line untouched (Full COLUMNS unset): Sonnet 4.6 [1M]" \
+    "Sonnet 4.6 [1M]"
+assert_e3_4line_model "e3 4-line untouched (Narrow COLUMNS=80): Claude Opus 4.7 (1M context)" \
+    "Claude Opus 4.7 (1M context)" COLUMNS=80
+
 printf '\n%d pass, %d fail\n' "$pass" "$fails"
 [ "$fails" -eq 0 ]

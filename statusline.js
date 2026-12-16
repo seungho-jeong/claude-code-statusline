@@ -36,6 +36,7 @@ const numEnv = (k, d) => {
 };
 
 const DEFAULT_COMPACT_COLS = 65;
+// Claude Code reserves 4 horizontal cells (2 left + 2 right) around statusLine even with padding: 0.
 const COMPACT_INSET = 4;
 const NARROW_COLS = 100;
 
@@ -67,6 +68,10 @@ const CFG = {
 
 function isCompactCols(cols) {
     return cols !== null && CFG.COMPACT_COLS > 0 && cols < CFG.COMPACT_COLS;
+}
+
+function compactBudgetCols(cols) {
+    return cols - COMPACT_INSET;
 }
 
 // ----------------------------------
@@ -651,17 +656,17 @@ function abbrEffort(effort) {
     return EFFORT_ABBR[s] ?? s[0].toUpperCase();
 }
 
-function fitCompactGit(base, branch, cols) {
+function fitCompactGit(base, branch, budgetCols) {
     const baseW = visibleWidth(base);
     const branchW = visibleWidth(branch);
-    if (typeof cols !== 'number' || baseW + COMPACT_GIT_OVERHEAD + branchW <= cols) {
+    if (typeof budgetCols !== 'number' || baseW + COMPACT_GIT_OVERHEAD + branchW <= budgetCols) {
         return { base, branch };
     }
-    const avail = cols - COMPACT_GIT_OVERHEAD;
+    const avail = budgetCols - COMPACT_GIT_OVERHEAD;
     if (avail <= 0) {
         return { base: ELLIPSIS, branch: ELLIPSIS };
     }
-    const baseCap = Math.floor(cols * COMPACT_BASE_RATIO);
+    const baseCap = Math.floor(budgetCols * COMPACT_BASE_RATIO);
     const maxBase = Math.min(baseW, Math.max(1, avail - 1));
     const baseBudget = Math.max(1, Math.min(Math.max(baseCap, avail - branchW), maxBase));
     const fittedBase = truncateRight(base, baseBudget);
@@ -669,7 +674,7 @@ function fitCompactGit(base, branch, cols) {
     return { base: fittedBase, branch: truncateLeft(branch, branchBudget) };
 }
 
-function renderCompactLine1(cwd, gitState, cols) {
+function renderCompactLine1(cwd, gitState, budgetCols) {
     let p = cwd;
     const home = os.homedir();
     if (home && (p === home || p.startsWith(home + path.sep) || p.startsWith(home + '/'))) {
@@ -679,12 +684,12 @@ function renderCompactLine1(cwd, gitState, cols) {
     let base = rawBase;
     let gitPart;
     if (gitState.isRepo) {
-        const fitted = fitCompactGit(rawBase, gitState.branch, cols);
+        const fitted = fitCompactGit(rawBase, gitState.branch, budgetCols);
         base = fitted.base;
         gitPart = formatBranch(fitted.branch);
     } else {
-        if (typeof cols === 'number' && visibleWidth(rawBase) + COMPACT_NOGIT_OVERHEAD > cols) {
-            base = truncateRight(rawBase, Math.max(1, cols - COMPACT_NOGIT_OVERHEAD));
+        if (typeof budgetCols === 'number' && visibleWidth(rawBase) + COMPACT_NOGIT_OVERHEAD > budgetCols) {
+            base = truncateRight(rawBase, Math.max(1, budgetCols - COMPACT_NOGIT_OVERHEAD));
         }
         gitPart = NO_GIT_SEG;
     }
@@ -702,12 +707,12 @@ function normalizeCompactModel(model) {
     return stripped || trimmed || 'Claude';
 }
 
-function joinCompactLine(segments, cols) {
+function joinCompactLine(segments, budgetCols) {
     const line = segments.join(COMPACT_SEP);
-    return typeof cols === 'number' && visibleWidth(line) > cols ? segments.join(COMPACT_SHRINK_SEP) : line;
+    return typeof budgetCols === 'number' && visibleWidth(line) > budgetCols ? segments.join(COMPACT_SHRINK_SEP) : line;
 }
 
-function renderCompactLine2(model, effort, ctxPct, cost, fivePct, fiveReset, weekPct, cols) {
+function renderCompactLine2(model, effort, ctxPct, cost, fivePct, fiveReset, weekPct, budgetCols) {
     const abbr = abbrEffort(effort);
     const modelSeg = `${C.FG_PINK}${normalizeCompactModel(model)}${C.RESET}${abbr ? `${C.FG_MUTED}(${abbr})${C.RESET}` : ''}`;
     const ctxBang = ctxPct >= CFG.FIRE_THRESHOLD ? '!' : '';
@@ -724,7 +729,7 @@ function renderCompactLine2(model, effort, ctxPct, cost, fivePct, fiveReset, wee
         ? `W ${colorByPct(weekPct)}${weekPct}%${C.RESET}`
         : `${C.FG_MUTED}W --%${C.RESET}`;
 
-    return joinCompactLine([`${modelSeg} ${ctxSeg}`, costSeg, fiveSeg, weekSeg], cols);
+    return joinCompactLine([`${modelSeg} ${ctxSeg}`, costSeg, fiveSeg, weekSeg], budgetCols);
 }
 
 // ----------------------------------
@@ -737,7 +742,7 @@ function main() {
 
     if (isCompactCols(cols)) {
         const gitState = readGitState(f.cwd, false);
-        const budgetCols = cols - COMPACT_INSET;
+        const budgetCols = compactBudgetCols(cols);
         const out =
             renderCompactLine1(f.cwd, gitState, budgetCols) + '\n' +
             renderCompactLine2(f.model, f.effort, f.ctxPct, f.cost, f.fivePct, f.fiveReset, f.weekPct, budgetCols) + '\n';

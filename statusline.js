@@ -87,6 +87,7 @@ const C = {
 
 const SEP = `  ${C.FG_SEP}·${C.RESET}  `;
 const COMPACT_SEP = ` ${C.FG_SEP}·${C.RESET} `;
+const COMPACT_SHRINK_SEP = ' ';
 const NO_GIT_SEG = `${C.FG_DIM}(no git repo)${C.RESET}`;
 const EFFORT_ABBR = { low: 'L', medium: 'M', high: 'H', xhigh: 'XH', max: 'MX' };
 const hasVal = (v) => v !== '' && v !== null && v !== undefined;
@@ -699,6 +700,11 @@ function normalizeCompactModel(model) {
     return stripped || trimmed || 'Claude';
 }
 
+function joinCompactLine(segments, cols) {
+    const line = segments.join(COMPACT_SEP);
+    return cols && visibleWidth(line) > cols ? segments.join(COMPACT_SHRINK_SEP) : line;
+}
+
 function renderCompactLine2(model, effort, ctxPct, cost, fivePct, fiveReset, weekPct, cols) {
     const abbr = abbrEffort(effort);
     const modelSeg = `${C.FG_PINK}${normalizeCompactModel(model)}${C.RESET}${abbr ? `${C.FG_MUTED}(${abbr})${C.RESET}` : ''}`;
@@ -716,10 +722,7 @@ function renderCompactLine2(model, effort, ctxPct, cost, fivePct, fiveReset, wee
         ? `W ${colorByPct(weekPct)}${weekPct}%${C.RESET}`
         : `${C.FG_MUTED}W --%${C.RESET}`;
 
-    const segments = [`${modelSeg} ${ctxSeg}`, costSeg, fiveSeg, weekSeg];
-    const line = segments.join(COMPACT_SEP);
-    if (cols && visibleWidth(line) > cols) return segments.join(' ');
-    return line;
+    return joinCompactLine([`${modelSeg} ${ctxSeg}`, costSeg, fiveSeg, weekSeg], cols);
 }
 
 // ----------------------------------

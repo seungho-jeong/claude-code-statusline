@@ -70,6 +70,7 @@ run_with_cache() {
     printf '%s\0' "$json" \
         | env -u COLUMNS \
               -u CCSL_BAR_WIDTH \
+              -u CCSL_COMPACT_COLS \
               -u CCSL_CTX_WARN \
               -u CCSL_CTX_CRIT \
               -u CCSL_FIRE_THRESHOLD \
@@ -438,6 +439,122 @@ else
         *) bad "e5 4-line mode untouched: COLUMNS=80" "Line 4 missing '  ·  ': got '$E5_4L_L4'" ;;
     esac
 fi
+
+# ============================================================================
+# Step 5 (E-6): CCSL_COMPACT_COLS Threshold Env Override
+# ============================================================================
+E6_OUT="$TMP/out.e6"
+E6_JSON="$E5_NORM_JSON"
+
+assert_e6_compact() {
+    local label="$1"
+    shift
+    local rc lc l2
+    run_fresh "$E6_JSON" "$E6_OUT" "$@"
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+        bad "$label" "expected exit 0, got $rc"
+        return
+    fi
+    lc=$(line_count "$E6_OUT")
+    if [ "$lc" != "2" ]; then
+        bad "$label" "expected 2 lines (Compact), got $lc"
+        return
+    fi
+    l2=$(plain_line "$E6_OUT" 2)
+    case "$l2" in
+        *▰*|*▱*) bad "$label" "Compact line 2 should have no bars: got '$l2'" ;;
+        *) ok "$label" ;;
+    esac
+}
+
+assert_e6_4line() {
+    local label="$1" want_bar="$2"
+    shift 2
+    local rc lc l4
+    run_fresh "$E6_JSON" "$E6_OUT" "$@"
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+        bad "$label" "expected exit 0, got $rc"
+        return
+    fi
+    lc=$(line_count "$E6_OUT")
+    if [ "$lc" != "4" ]; then
+        bad "$label" "expected 4 lines, got $lc"
+        return
+    fi
+    l4=$(plain_line "$E6_OUT" 4)
+    case "$l4" in
+        *"$want_bar"*) ok "$label" ;;
+        *) bad "$label" "Line 4 missing '$want_bar': got '$l4'" ;;
+    esac
+}
+
+# 5.1 Disable auto-compact (<= 0)
+assert_e6_4line "e6 disable: CCSL_COMPACT_COLS=0 COLUMNS=45 -> Narrow 5-cell bar" \
+    "5h ▰▱▱▱▱ " CCSL_COMPACT_COLS=0 COLUMNS=45
+assert_e6_4line "e6 disable: CCSL_COMPACT_COLS=-10 COLUMNS=45 -> Narrow 5-cell bar" \
+    "5h ▰▱▱▱▱ " CCSL_COMPACT_COLS=-10 COLUMNS=45
+assert_e6_4line "e6 disable: CCSL_COMPACT_COLS=0 COLUMNS=120 -> Full 10-cell bar" \
+    "5h ▰▰▱▱▱▱▱▱▱▱ " CCSL_COMPACT_COLS=0 COLUMNS=120
+
+# 5.2 Custom positive threshold < 100
+assert_e6_compact "e6 custom <100: CCSL_COMPACT_COLS=90 COLUMNS=80 -> Compact" \
+    CCSL_COMPACT_COLS=90 COLUMNS=80
+assert_e6_compact "e6 custom <100: CCSL_COMPACT_COLS=90 COLUMNS=89 -> Compact" \
+    CCSL_COMPACT_COLS=90 COLUMNS=89
+assert_e6_4line "e6 custom <100: CCSL_COMPACT_COLS=90 COLUMNS=90 -> Narrow 5-cell bar" \
+    "5h ▰▱▱▱▱ " CCSL_COMPACT_COLS=90 COLUMNS=90
+assert_e6_4line "e6 custom <100: CCSL_COMPACT_COLS=40 COLUMNS=50 -> Narrow 5-cell bar" \
+    "5h ▰▱▱▱▱ " CCSL_COMPACT_COLS=40 COLUMNS=50
+assert_e6_compact "e6 custom <100: CCSL_COMPACT_COLS=40 COLUMNS=39 -> Compact" \
+    CCSL_COMPACT_COLS=40 COLUMNS=39
+
+# 5.3 Custom threshold > 100 (absorbs Narrow band)
+assert_e6_compact "e6 custom >100: CCSL_COMPACT_COLS=120 COLUMNS=110 -> Compact" \
+    CCSL_COMPACT_COLS=120 COLUMNS=110
+assert_e6_4line "e6 custom >100: CCSL_COMPACT_COLS=120 COLUMNS=120 -> Full 10-cell bar" \
+    "5h ▰▰▱▱▱▱▱▱▱▱ " CCSL_COMPACT_COLS=120 COLUMNS=120
+
+# 5.4 Actual COLUMNS governs width budget (not CCSL_COMPACT_COLS)
+run_fresh "{\"workspace\":{\"current_dir\":\"$REPO_BOTH_LONG\"}}" "$E6_OUT" CCSL_COMPACT_COLS=90 COLUMNS=80
+E6_BUDGET_LC=$(line_count "$E6_OUT")
+if [ "$E6_BUDGET_LC" != "2" ]; then
+    bad "e6 width budget: CCSL_COMPACT_COLS=90 COLUMNS=80 -> 2 lines untruncated" \
+        "expected 2 lines, got $E6_BUDGET_LC"
+else
+    assert_eq "e6 width budget: CCSL_COMPACT_COLS=90 COLUMNS=80 -> 2 lines untruncated" \
+        "phase1-log-standardization · ⎇ dev-seungho/mobile-compact-statusline" \
+        "$(plain_line "$E6_OUT" 1)"
+fi
+
+# 5.5 COLUMNS unset or non-positive remains Full even with high CCSL_COMPACT_COLS
+assert_e6_4line "e6 COLUMNS unset: CCSL_COMPACT_COLS=120 -> Full 10-cell bar" \
+    "5h ▰▰▱▱▱▱▱▱▱▱ " CCSL_COMPACT_COLS=120
+assert_e6_4line "e6 COLUMNS=0: CCSL_COMPACT_COLS=120 -> Full 10-cell bar" \
+    "5h ▰▰▱▱▱▱▱▱▱▱ " CCSL_COMPACT_COLS=120 COLUMNS=0
+
+# 5.6 Empty / whitespace-only / non-numeric / non-finite fallback to default 65
+assert_e6_compact "e6 fallback empty: CCSL_COMPACT_COLS='' COLUMNS=64 -> Compact" \
+    CCSL_COMPACT_COLS="" COLUMNS=64
+assert_e6_compact "e6 fallback spaces: CCSL_COMPACT_COLS='   ' COLUMNS=64 -> Compact" \
+    "CCSL_COMPACT_COLS=   " COLUMNS=64
+assert_e6_4line "e6 fallback spaces: CCSL_COMPACT_COLS='   ' COLUMNS=65 -> Narrow 5-cell bar" \
+    "5h ▰▱▱▱▱ " "CCSL_COMPACT_COLS=   " COLUMNS=65
+assert_e6_compact "e6 fallback non-numeric: CCSL_COMPACT_COLS=abc COLUMNS=64 -> Compact" \
+    CCSL_COMPACT_COLS=abc COLUMNS=64
+assert_e6_4line "e6 fallback non-numeric: CCSL_COMPACT_COLS=abc COLUMNS=65 -> Narrow 5-cell bar" \
+    "5h ▰▱▱▱▱ " CCSL_COMPACT_COLS=abc COLUMNS=65
+assert_e6_compact "e6 fallback non-finite: CCSL_COMPACT_COLS=Infinity COLUMNS=64 -> Compact" \
+    CCSL_COMPACT_COLS=Infinity COLUMNS=64
+assert_e6_4line "e6 fallback non-finite: CCSL_COMPACT_COLS=Infinity COLUMNS=65 -> Narrow 5-cell bar" \
+    "5h ▰▱▱▱▱ " CCSL_COMPACT_COLS=Infinity COLUMNS=65
+
+# 5.7 Fractional positive threshold
+assert_e6_compact "e6 fractional: CCSL_COMPACT_COLS=65.5 COLUMNS=65 -> Compact" \
+    CCSL_COMPACT_COLS=65.5 COLUMNS=65
+assert_e6_4line "e6 fractional: CCSL_COMPACT_COLS=65.5 COLUMNS=66 -> Narrow 5-cell bar" \
+    "5h ▰▱▱▱▱ " CCSL_COMPACT_COLS=65.5 COLUMNS=66
 
 printf '\n%d pass, %d fail\n' "$pass" "$fails"
 [ "$fails" -eq 0 ]

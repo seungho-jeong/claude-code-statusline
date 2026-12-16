@@ -30,12 +30,11 @@ const { spawnSync } = require('child_process');
 // ----------------------------------
 const numEnv = (k, d) => {
     const v = process.env[k];
-    if (v === undefined || v === '') return d;
+    if (v === undefined || v.trim() === '') return d;
     const n = Number(v);
     return Number.isFinite(n) ? n : d;
 };
 
-const COMPACT_COLS = 65;
 const NARROW_COLS = 100;
 
 function parseCols() {
@@ -46,7 +45,7 @@ function parseCols() {
 }
 
 function isCompactCols(cols) {
-    return cols !== null && cols < COMPACT_COLS;
+    return cols !== null && CFG.COMPACT_COLS > 0 && cols < CFG.COMPACT_COLS;
 }
 
 // Bar width: CCSL_BAR_WIDTH wins; otherwise 5 cells when the terminal
@@ -57,6 +56,7 @@ function defaultBarWidth() {
 }
 
 const CFG = {
+    COMPACT_COLS:   numEnv('CCSL_COMPACT_COLS', 65),
     BAR_WIDTH:      numEnv('CCSL_BAR_WIDTH', defaultBarWidth()),
     CTX_WARN:       numEnv('CCSL_CTX_WARN', 50),
     CTX_CRIT:       numEnv('CCSL_CTX_CRIT', 80),

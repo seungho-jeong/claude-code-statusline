@@ -247,9 +247,10 @@ function cacheDir() {
     return path.join(os.tmpdir(), `claude-code-statusline-${user}`);
 }
 
-function computeLine2(cwd, wtName) {
-    if (gitSafe(cwd, ['rev-parse', '--git-dir']) === null) {
-        return `${C.FG_DIM}(no git repo)${C.RESET}`;
+function computeGitState(cwd) {
+    const gitDir = gitSafe(cwd, ['rev-parse', '--git-dir']);
+    if (gitDir === null) {
+        return { isRepo: false };
     }
 
     let branch = gitSafe(cwd, ['symbolic-ref', '--short', 'HEAD'])
@@ -257,62 +258,79 @@ function computeLine2(cwd, wtName) {
         ?? '';
     if (!branch || branch === 'HEAD') branch = 'detached';
 
-    // Worktree — prefer CC-provided field, fall back to git-dir path pattern
-    let wtPart = '';
-    if (wtName) {
-        wtPart = `⌥ ${C.FG_LAVENDER}wt:${truncWt(wtName)}${C.RESET}${SEP}`;
-    } else {
-        const gitDir = gitSafe(cwd, ['rev-parse', '--git-dir']);
-        if (gitDir && gitDir.includes('/.git/worktrees/')) {
-            const wtRoot = gitSafe(cwd, ['rev-parse', '--show-toplevel']) || '';
-            const fallback = wtRoot.split('/').pop() || '';
-            wtPart = `⌥ ${C.FG_LAVENDER}wt:${truncWt(fallback)}${C.RESET}${SEP}`;
-        }
+    let wtFallback = '';
+    if (gitDir.includes('/.git/worktrees/')) {
+        const wtRoot = gitSafe(cwd, ['rev-parse', '--show-toplevel']) || '';
+        wtFallback = wtRoot.split('/').pop() || '';
     }
 
     // Dirty status
     const porcelain = gitSafe(cwd, ['status', '--porcelain']) ?? '';
-    let statusPart;
-    if (!porcelain) {
-        statusPart = `✓ ${C.FG_GREEN}clean${C.RESET}`;
-    } else {
-        const files = porcelain.split(/\r?\n/).filter(l => l.length > 0).length;
+    let dirtyFiles = 0;
+    let added = 0;
+    let deleted = 0;
+    if (porcelain) {
+        dirtyFiles = porcelain.split(/\r?\n/).filter(l => l.length > 0).length;
         const shortstat = gitSafe(cwd, ['diff', '--shortstat', 'HEAD']) ?? '';
         const addMatch = shortstat.match(/(\d+)\s+insertion/);
         const delMatch = shortstat.match(/(\d+)\s+deletion/);
-        const added = addMatch ? addMatch[1] : '0';
-        const deleted = delMatch ? delMatch[1] : '0';
-        statusPart = `± ${C.FG_RED}${files} files${C.RESET} ${C.FG_SEP}·${C.RESET} ${C.FG_GREEN}+${added}${C.RESET} ${C.FG_RED}−${deleted}${C.RESET}`;
+        added = addMatch ? Number(addMatch[1]) : 0;
+        deleted = delMatch ? Number(delMatch[1]) : 0;
     }
 
-    return `${wtPart}⎇ ${C.FG_YELLOW}${branch}${C.RESET}${SEP}${statusPart}`;
+    return { isRepo: true, branch, wtFallback, dirtyFiles, added, deleted };
 }
 
-function renderLine2(cwd, wtName) {
+function readGitState(cwd) {
     const key = cwd.replace(/[^a-zA-Z0-9_-]/g, '_');
     const dir = cacheDir();
-    const cacheFile = path.join(dir, `git-${key}.cache`);
+    const cacheFile = path.join(dir, `git-v2-${key}.cache`);
 
     // Cache hit
     try {
         const st = fs.statSync(cacheFile);
         const ageSec = (Date.now() - st.mtimeMs) / 1000;
         if (ageSec < CACHE_TTL) {
-            return fs.readFileSync(cacheFile, 'utf8');
+            const cached = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+            if (cached && typeof cached.isRepo === 'boolean') {
+                return cached;
+            }
         }
-    } catch { /* miss */ }
+    } catch { /* miss or malformed JSON */ }
 
-    const out = computeLine2(cwd, wtName);
+    const state = computeGitState(cwd);
 
     // Best-effort atomic cache write (0700 perms on Unix; Windows ignores mode)
     try {
         fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
         const tmp = `${cacheFile}.tmp.${process.pid}`;
-        fs.writeFileSync(tmp, out);
+        fs.writeFileSync(tmp, JSON.stringify(state));
         fs.renameSync(tmp, cacheFile);
     } catch { /* ignore */ }
 
-    return out;
+    return state;
+}
+
+function formatLine2(gitState, wtName) {
+    if (!gitState.isRepo) {
+        return `${C.FG_DIM}(no git repo)${C.RESET}`;
+    }
+
+    // Worktree — prefer CC-provided field, fall back to git-dir path pattern
+    const effectiveWt = wtName || gitState.wtFallback;
+    const wtPart = effectiveWt
+        ? `⌥ ${C.FG_LAVENDER}wt:${truncWt(effectiveWt)}${C.RESET}${SEP}`
+        : '';
+
+    const statusPart = !gitState.dirtyFiles
+        ? `✓ ${C.FG_GREEN}clean${C.RESET}`
+        : `± ${C.FG_RED}${gitState.dirtyFiles} files${C.RESET} ${C.FG_SEP}·${C.RESET} ${C.FG_GREEN}+${gitState.added}${C.RESET} ${C.FG_RED}−${gitState.deleted}${C.RESET}`;
+
+    return `${wtPart}⎇ ${C.FG_YELLOW}${gitState.branch}${C.RESET}${SEP}${statusPart}`;
+}
+
+function renderLine2(cwd, wtName) {
+    return formatLine2(readGitState(cwd), wtName);
 }
 
 // PR badge — appended outside the git cache so review-state changes show

@@ -369,5 +369,75 @@ assert_e3_4line_model "e3 4-line untouched (Full COLUMNS unset): Sonnet 4.6 [1M]
 assert_e3_4line_model "e3 4-line untouched (Narrow COLUMNS=80): Claude Opus 4.7 (1M context)" \
     "Claude Opus 4.7 (1M context)" COLUMNS=80
 
+# ============================================================================
+# Step 4 (E-5): Compact Line 2 Separator Auto-Shrink on Overflow
+# ============================================================================
+E5_RESET_2H=$(node -e 'process.stdout.write(String(Math.floor(Date.now() / 1000) + 7200))')
+E5_RESET_10M=$(node -e 'process.stdout.write(String(Math.floor(Date.now() / 1000) + 600))')
+E5_OUT="$TMP/out.e5"
+
+E5_OPUS_JSON=$(printf '{"model":{"display_name":"Opus 4.7"},"effort":{"level":"high"},"workspace":{"current_dir":"%s"},"context_window":{"used_percentage":64,"total_input_tokens":128000,"context_window_size":200000},"cost":{"total_cost_usd":3.4},"rate_limits":{"five_hour":{"used_percentage":54,"resets_at":%s},"seven_day":{"used_percentage":14}}}' "$NOGIT_LONG" "$E5_RESET_2H")
+
+E5_ALERT_JSON=$(printf '{"model":{"display_name":"Sonnet 4.6"},"effort":{"level":"xhigh"},"workspace":{"current_dir":"%s"},"context_window":{"used_percentage":92,"total_input_tokens":184000,"context_window_size":200000},"cost":{"total_cost_usd":11.26},"rate_limits":{"five_hour":{"used_percentage":88,"resets_at":%s},"seven_day":{"used_percentage":76}}}' "$NOGIT_LONG" "$E5_RESET_10M")
+
+E5_NORM_JSON=$(printf '{"model":{"display_name":"Sonnet 4.6 [1M]"},"effort":{"level":"high"},"workspace":{"current_dir":"%s"},"context_window":{"used_percentage":34,"total_input_tokens":68000,"context_window_size":200000},"cost":{"total_cost_usd":1.23},"rate_limits":{"five_hour":{"used_percentage":22,"resets_at":%s},"seven_day":{"used_percentage":12}}}' "$NOGIT_LONG" "$E5_RESET_2H")
+
+# 4.1 Fits with room (COLUMNS=45, 40 <= 45) — keeps ' · '
+run_fresh "$E5_OPUS_JSON" "$E5_OUT" COLUMNS=45
+assert_eq "e5 fits with room: COLUMNS=45 (40 <= 45) keeps ' · '" \
+    "Opus 4.7(H) 64% · \$3.40 · 5h 54% · W 14%" \
+    "$(plain_line "$E5_OUT" 2)"
+
+# 4.2 Exact boundary (COLUMNS=40, 40 === 40) — keeps ' · '
+run_fresh "$E5_OPUS_JSON" "$E5_OUT" COLUMNS=40
+assert_eq "e5 exact boundary: COLUMNS=40 (40 === 40) keeps ' · '" \
+    "Opus 4.7(H) 64% · \$3.40 · 5h 54% · W 14%" \
+    "$(plain_line "$E5_OUT" 2)"
+
+# 4.3 Boundary overflow by 1 (COLUMNS=39, 40 > 39) — shrinks to ' '
+run_fresh "$E5_OPUS_JSON" "$E5_OUT" COLUMNS=39
+assert_eq "e5 boundary overflow by 1: COLUMNS=39 (40 > 39) shrinks to ' '" \
+    "Opus 4.7(H) 64% \$3.40 5h 54% W 14%" \
+    "$(plain_line "$E5_OUT" 2)"
+
+# 4.4 Real-device multi-alert overflow (COLUMNS=45, 47 > 45 -> 41 <= 45): plain & exact ANSI
+run_fresh "$E5_ALERT_JSON" "$E5_OUT" COLUMNS=45
+assert_eq "e5 multi-alert overflow: COLUMNS=45 plain" \
+    "Sonnet 4.6(XH) 92%! \$11.26! 5h 88%! W 76%" \
+    "$(plain_line "$E5_OUT" 2)"
+assert_eq_ansi "e5 multi-alert overflow: COLUMNS=45 exact ANSI" \
+    $'\x1b[38;5;218mSonnet 4.6\x1b[0m\x1b[38;5;246m(XH)\x1b[0m \x1b[38;5;203m\x1b[1m92%\x1b[0m! $\x1b[38;5;203m\x1b[1m11.26\x1b[0m! 5h \x1b[38;5;203m88%\x1b[0m! W \x1b[38;5;179m76%\x1b[0m' \
+    "$(raw_line "$E5_OUT" 2)"
+
+# 4.5 Interaction with E-3 normalization (normalized width 42 governs shrink)
+run_fresh "$E5_NORM_JSON" "$E5_OUT" COLUMNS=45
+assert_eq "e5 + e3 normalized fits: COLUMNS=45 (42 <= 45) keeps ' · '" \
+    "Sonnet 4.6(H) 34% · \$1.23 · 5h 22% · W 12%" \
+    "$(plain_line "$E5_OUT" 2)"
+
+run_fresh "$E5_NORM_JSON" "$E5_OUT" COLUMNS=41
+assert_eq "e5 + e3 normalized overflow: COLUMNS=41 (42 > 41) shrinks to ' '" \
+    "Sonnet 4.6(H) 34% \$1.23 5h 22% W 12%" \
+    "$(plain_line "$E5_OUT" 2)"
+
+# 4.6 Extreme narrow width (COLUMNS=30) — shrinks separators only, preserves all 8 core items
+run_fresh "$E5_ALERT_JSON" "$E5_OUT" COLUMNS=30
+assert_eq "e5 extreme narrow: COLUMNS=30 preserves all 8 core items" \
+    "Sonnet 4.6(XH) 92%! \$11.26! 5h 88%! W 76%" \
+    "$(plain_line "$E5_OUT" 2)"
+
+# 4.7 4-line mode untouched (COLUMNS=80)
+run_fresh "$E5_ALERT_JSON" "$E5_OUT" COLUMNS=80
+E5_4L_COUNT=$(line_count "$E5_OUT")
+if [ "$E5_4L_COUNT" != "4" ]; then
+    bad "e5 4-line mode untouched: COLUMNS=80" "expected 4 lines, got $E5_4L_COUNT"
+else
+    E5_4L_L4=$(plain_line "$E5_OUT" 4)
+    case "$E5_4L_L4" in
+        *"  ·  "*) ok "e5 4-line mode untouched: COLUMNS=80" ;;
+        *) bad "e5 4-line mode untouched: COLUMNS=80" "Line 4 missing '  ·  ': got '$E5_4L_L4'" ;;
+    esac
+fi
+
 printf '\n%d pass, %d fail\n' "$pass" "$fails"
 [ "$fails" -eq 0 ]

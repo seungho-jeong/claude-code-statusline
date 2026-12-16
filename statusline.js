@@ -699,7 +699,7 @@ function normalizeCompactModel(model) {
     return stripped || trimmed || 'Claude';
 }
 
-function renderCompactLine2(model, effort, ctxPct, cost, fivePct, fiveReset, weekPct) {
+function renderCompactLine2(model, effort, ctxPct, cost, fivePct, fiveReset, weekPct, cols) {
     const abbr = abbrEffort(effort);
     const modelSeg = `${C.FG_PINK}${normalizeCompactModel(model)}${C.RESET}${abbr ? `${C.FG_MUTED}(${abbr})${C.RESET}` : ''}`;
     const ctxBang = ctxPct >= CFG.FIRE_THRESHOLD ? '!' : '';
@@ -716,7 +716,10 @@ function renderCompactLine2(model, effort, ctxPct, cost, fivePct, fiveReset, wee
         ? `W ${colorByPct(weekPct)}${weekPct}%${C.RESET}`
         : `${C.FG_MUTED}W --%${C.RESET}`;
 
-    return `${modelSeg} ${ctxSeg}${COMPACT_SEP}${costSeg}${COMPACT_SEP}${fiveSeg}${COMPACT_SEP}${weekSeg}`;
+    const segments = [`${modelSeg} ${ctxSeg}`, costSeg, fiveSeg, weekSeg];
+    const line = segments.join(COMPACT_SEP);
+    if (cols && visibleWidth(line) > cols) return segments.join(' ');
+    return line;
 }
 
 // ----------------------------------
@@ -731,7 +734,7 @@ function main() {
         const gitState = readGitState(f.cwd, false);
         const out =
             renderCompactLine1(f.cwd, gitState, cols) + '\n' +
-            renderCompactLine2(f.model, f.effort, f.ctxPct, f.cost, f.fivePct, f.fiveReset, f.weekPct) + '\n';
+            renderCompactLine2(f.model, f.effort, f.ctxPct, f.cost, f.fivePct, f.fiveReset, f.weekPct, cols) + '\n';
         process.stdout.write(out);
         return;
     }

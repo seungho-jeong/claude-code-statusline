@@ -7,11 +7,15 @@
 // Cross-platform (Win/Linux/macOS) port of statusline.sh. Runtime: Node ≥18.
 // Zero npm deps: only built-ins (fs, os, path, child_process).
 //
-// Layout:
+// Layout (COLUMNS ≥ 65 or unset; 5-cell bars when 65 ≤ COLUMNS < 100):
 //   Line 1: Filesystem  — cwd (dim prefix + bold basename)
-//   Line 2: Git         — ⌥ worktree(conditional) · ⎇ branch · ✓/± status
-//   Line 3: AI          — ✦ model · context bar pct · used/max · @ tenancy(conditional)
+//   Line 2: Git         — ⌥ worktree(conditional) · ⎇ branch · ✓/± status · PR?
+//   Line 3: AI          — ✦ model (effort?) · context bar pct · used/max · ⚡ cache? · @ tenancy?
 //   Line 4: Resources   — $ cost · Spend?(bar pct) · 5h bar pct (reset) · Week bar pct (reset)
+//
+// Compact layout (0 < COLUMNS < 65 — 2-line minimal, no bars):
+//   Line 1: Location    — basename · ⎇ branch | (no git repo)
+//   Line 2: Status      — model(effort?) ctx% · $cost · 5h % · W %
 // ============================================================================
 
 'use strict';
@@ -31,18 +35,26 @@ const numEnv = (k, d) => {
     return Number.isFinite(n) ? n : d;
 };
 
-function isCompactCols() {
+const COMPACT_COLS = 65;
+const NARROW_COLS = 100;
+
+function parseCols() {
     const raw = process.env.COLUMNS;
-    if (raw === undefined || raw.trim() === '') return false;
+    if (raw === undefined || raw.trim() === '') return null;
     const cols = Number(raw);
-    return Number.isFinite(cols) && cols > 0 && cols < 65;
+    return Number.isFinite(cols) && cols > 0 ? cols : null;
+}
+
+function isCompactCols() {
+    const cols = parseCols();
+    return cols !== null && cols < COMPACT_COLS;
 }
 
 // Bar width: CCSL_BAR_WIDTH wins; otherwise 5 cells when the terminal
 // (COLUMNS, passed by CC) is narrower than 100 columns, else 10.
 function defaultBarWidth() {
-    const cols = Number(process.env.COLUMNS);
-    return Number.isFinite(cols) && cols > 0 && cols < 100 ? 5 : 10;
+    const cols = parseCols();
+    return cols !== null && cols < NARROW_COLS ? 5 : 10;
 }
 
 const CFG = {
@@ -75,6 +87,10 @@ const C = {
 };
 
 const SEP = `  ${C.FG_SEP}·${C.RESET}  `;
+const COMPACT_SEP = ` ${C.FG_SEP}·${C.RESET} `;
+const NO_GIT_SEG = `${C.FG_DIM}(no git repo)${C.RESET}`;
+const EFFORT_ABBR = { low: 'L', medium: 'M', high: 'H', xhigh: 'XH', max: 'MX' };
+const hasVal = (v) => v !== '' && v !== null && v !== undefined;
 
 // ----------------------------------
 // Helpers
@@ -324,9 +340,13 @@ function readGitState(cwd, needFull = true) {
     return state;
 }
 
+function formatBranch(branch) {
+    return `⎇ ${C.FG_YELLOW}${branch}${C.RESET}`;
+}
+
 function formatLine2(gitState, wtName) {
     if (!gitState.isRepo) {
-        return `${C.FG_DIM}(no git repo)${C.RESET}`;
+        return NO_GIT_SEG;
     }
 
     // Worktree — prefer CC-provided field, fall back to git-dir path pattern
@@ -339,7 +359,7 @@ function formatLine2(gitState, wtName) {
         ? `✓ ${C.FG_GREEN}clean${C.RESET}`
         : `± ${C.FG_RED}${gitState.dirtyFiles} files${C.RESET} ${C.FG_SEP}·${C.RESET} ${C.FG_GREEN}+${gitState.added}${C.RESET} ${C.FG_RED}−${gitState.deleted}${C.RESET}`;
 
-    return `${wtPart}⎇ ${C.FG_YELLOW}${gitState.branch}${C.RESET}${SEP}${statusPart}`;
+    return `${wtPart}${formatBranch(gitState.branch)}${SEP}${statusPart}`;
 }
 
 function renderLine2(cwd, wtName) {
@@ -349,7 +369,7 @@ function renderLine2(cwd, wtName) {
 // PR badge — appended outside the git cache so review-state changes show
 // immediately. CC sends `pr` only inside a repo with an open PR/MR.
 function prBadge(number, state, kind) {
-    if (number === '' || number === null || number === undefined) return '';
+    if (!hasVal(number)) return '';
     const colors = {
         approved: C.FG_GREEN, changes_requested: C.FG_RED, draft: C.FG_MUTED, '': C.FG_MUTED,
     };
@@ -386,21 +406,26 @@ function renderLine3(model, effort, ctxPct, ctxUsed, ctxMax, cacheWarm, cacheHit
 // ----------------------------------
 // Line 4 — cost · Spend · 5h · Week
 // ----------------------------------
-function formatCost(cost) {
+function evalCost(cost) {
     const ci = toCents(cost);
     const cw = toCents(CFG.COST_WARN);
     const cc = toCents(CFG.COST_CRIT);
-    let color, extra = '';
+    let color, crit = false;
     if (ci < cw) color = C.FG_GREEN;
     else if (ci < cc) color = C.FG_YELLOW;
-    else { color = C.FG_RED; extra = ' !'; }
+    else { color = C.FG_RED; crit = true; }
     const n = Number(cost);
     const shown = Number.isFinite(n) ? n.toFixed(2) : '0.00';
-    return `$ ${color}${C.BOLD}${shown}${C.RESET}${extra}`;
+    return { color, shown, crit };
+}
+
+function formatCost(cost) {
+    const { color, shown, crit } = evalCost(cost);
+    return `$ ${color}${C.BOLD}${shown}${C.RESET}${crit ? ' !' : ''}`;
 }
 
 function formatRemaining(resetEpoch) {
-    if (resetEpoch === '' || resetEpoch === null || resetEpoch === undefined) return '--';
+    if (!hasVal(resetEpoch)) return '--';
     // Future: if upstream switches to ISO8601 strings, allow Date.parse here.
     // While sh treats non-integer values as fallback "--", we mirror that.
     const ep = Number(resetEpoch);
@@ -413,6 +438,11 @@ function formatRemaining(resetEpoch) {
     return `${Math.floor(diff / 60)}m`;
 }
 
+function isResetSoon(remainStr) {
+    const m = remainStr.match(/^(\d+)m$/);
+    return Boolean(m && Number(m[1]) <= CFG.LIMIT_WARN_MIN);
+}
+
 function renderLine4(cost, spendPct, spendReset, spendUsed, spendLimit,
                      fivePct, fiveReset, weekPct, weekReset) {
     const costPart = formatCost(cost);
@@ -420,7 +450,7 @@ function renderLine4(cost, spendPct, spendReset, spendUsed, spendLimit,
     // Spend block — only behind a spend limit (Claude apps gateway, 2.1.251+).
     // Dollar figures are optional even when the block is present.
     let spendSeg = '';
-    if (spendPct !== '' && spendPct !== null && spendPct !== undefined) {
+    if (hasVal(spendPct)) {
         const parts = [];
         if (spendUsed !== '' && spendLimit !== '') {
             parts.push(`$${Math.round(Number(spendUsed))}/$${Math.round(Number(spendLimit))}`);
@@ -436,7 +466,7 @@ function renderLine4(cost, spendPct, spendReset, spendUsed, spendLimit,
     // 5h block
     const fiveRemainStr = formatRemaining(fiveReset);
     let fiveColor, fiveBar, fivePctStr;
-    if (fivePct !== '' && fivePct !== null && fivePct !== undefined) {
+    if (hasVal(fivePct)) {
         fiveColor = colorByPct(fivePct);
         fiveBar = makeBar(fivePct);
         fivePctStr = `${pad3(fivePct)}%`;
@@ -445,9 +475,7 @@ function renderLine4(cost, spendPct, spendReset, spendUsed, spendLimit,
         fiveBar = makeBar(0);
         fivePctStr = ' --%';
     }
-    let fiveExtra = '';
-    const fiveMin = fiveRemainStr.match(/^(\d+)m$/);
-    if (fiveMin && Number(fiveMin[1]) <= CFG.LIMIT_WARN_MIN) fiveExtra = ' !';
+    const fiveExtra = isResetSoon(fiveRemainStr) ? ' !' : '';
     let fiveRemainSeg = '';
     if (fiveRemainStr !== '--') {
         fiveRemainSeg = ` ${C.FG_SEP}(${C.FG_MUTED}${fiveRemainStr}${fiveExtra}${C.RESET}${C.FG_SEP})${C.RESET}`;
@@ -456,7 +484,7 @@ function renderLine4(cost, spendPct, spendReset, spendUsed, spendLimit,
     // Week block
     const weekRemainStr = formatRemaining(weekReset);
     let weekColor, weekBar, weekPctStr;
-    if (weekPct !== '' && weekPct !== null && weekPct !== undefined) {
+    if (hasVal(weekPct)) {
         weekColor = colorByPct(weekPct);
         weekBar = makeBar(weekPct);
         weekPctStr = `${pad3(weekPct)}%`;
@@ -528,8 +556,7 @@ function extract(data) {
 function abbrEffort(effort) {
     const s = String(effort ?? '').trim().toLowerCase();
     if (!s) return '';
-    const map = { low: 'L', medium: 'M', high: 'H', xhigh: 'XH', max: 'MX' };
-    return map[s] ?? s[0].toUpperCase();
+    return EFFORT_ABBR[s] ?? s[0].toUpperCase();
 }
 
 function renderCompactLine1(cwd, gitState) {
@@ -538,12 +565,9 @@ function renderCompactLine1(cwd, gitState) {
     if (home && (p === home || p.startsWith(home + path.sep) || p.startsWith(home + '/'))) {
         p = '~' + p.slice(home.length);
     }
-    const parsed = path.parse(p);
-    const base = parsed.base || p;
-    const gitPart = gitState.isRepo
-        ? `⎇ ${C.FG_YELLOW}${gitState.branch}${C.RESET}`
-        : `${C.FG_DIM}(no git repo)${C.RESET}`;
-    return `${C.FG_CYAN}${C.BOLD}${base}${C.RESET} ${C.FG_SEP}·${C.RESET} ${gitPart}`;
+    const base = path.parse(p).base || p;
+    const gitPart = gitState.isRepo ? formatBranch(gitState.branch) : NO_GIT_SEG;
+    return `${C.FG_CYAN}${C.BOLD}${base}${C.RESET}${COMPACT_SEP}${gitPart}`;
 }
 
 function renderCompactLine2(model, effort, ctxPct, cost, fivePct, fiveReset, weekPct) {
@@ -551,37 +575,19 @@ function renderCompactLine2(model, effort, ctxPct, cost, fivePct, fiveReset, wee
     const modelSeg = `${C.FG_PINK}${model}${C.RESET}${abbr ? `${C.FG_MUTED}(${abbr})${C.RESET}` : ''}`;
     const ctxBang = ctxPct >= CFG.FIRE_THRESHOLD ? '!' : '';
     const ctxSeg = `${colorByPct(ctxPct)}${C.BOLD}${ctxPct}%${C.RESET}${ctxBang}`;
-    const csep = ` ${C.FG_SEP}·${C.RESET} `;
 
-    const ci = toCents(cost);
-    const cw = toCents(CFG.COST_WARN);
-    const cc = toCents(CFG.COST_CRIT);
-    let costColor, costBang = '';
-    if (ci < cw) costColor = C.FG_GREEN;
-    else if (ci < cc) costColor = C.FG_YELLOW;
-    else { costColor = C.FG_RED; costBang = '!'; }
-    const n = Number(cost);
-    const shown = Number.isFinite(n) ? n.toFixed(2) : '0.00';
-    const costSeg = `$${costColor}${C.BOLD}${shown}${C.RESET}${costBang}`;
+    const { color: costColor, shown: costShown, crit: costCrit } = evalCost(cost);
+    const costSeg = `$${costColor}${C.BOLD}${costShown}${C.RESET}${costCrit ? '!' : ''}`;
 
-    let fiveSeg;
-    if (fivePct !== '' && fivePct !== null && fivePct !== undefined) {
-        const fiveRemainStr = formatRemaining(fiveReset);
-        const fiveMin = fiveRemainStr.match(/^(\d+)m$/);
-        const fiveBang = (fiveMin && Number(fiveMin[1]) <= CFG.LIMIT_WARN_MIN) ? '!' : '';
-        fiveSeg = `5h ${colorByPct(fivePct)}${fivePct}%${C.RESET}${fiveBang}`;
-    } else {
-        fiveSeg = `${C.FG_MUTED}5h --%${C.RESET}`;
-    }
+    const fiveSeg = hasVal(fivePct)
+        ? `5h ${colorByPct(fivePct)}${fivePct}%${C.RESET}${isResetSoon(formatRemaining(fiveReset)) ? '!' : ''}`
+        : `${C.FG_MUTED}5h --%${C.RESET}`;
 
-    let weekSeg;
-    if (weekPct !== '' && weekPct !== null && weekPct !== undefined) {
-        weekSeg = `W ${colorByPct(weekPct)}${weekPct}%${C.RESET}`;
-    } else {
-        weekSeg = `${C.FG_MUTED}W --%${C.RESET}`;
-    }
+    const weekSeg = hasVal(weekPct)
+        ? `W ${colorByPct(weekPct)}${weekPct}%${C.RESET}`
+        : `${C.FG_MUTED}W --%${C.RESET}`;
 
-    return `${modelSeg} ${ctxSeg}${csep}${costSeg}${csep}${fiveSeg}${csep}${weekSeg}`;
+    return `${modelSeg} ${ctxSeg}${COMPACT_SEP}${costSeg}${COMPACT_SEP}${fiveSeg}${COMPACT_SEP}${weekSeg}`;
 }
 
 // ----------------------------------

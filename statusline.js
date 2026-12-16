@@ -36,6 +36,7 @@ const numEnv = (k, d) => {
 };
 
 const DEFAULT_COMPACT_COLS = 65;
+const COMPACT_INSET = 4;
 const NARROW_COLS = 100;
 
 function parseCols() {
@@ -653,7 +654,7 @@ function abbrEffort(effort) {
 function fitCompactGit(base, branch, cols) {
     const baseW = visibleWidth(base);
     const branchW = visibleWidth(branch);
-    if (!cols || baseW + COMPACT_GIT_OVERHEAD + branchW <= cols) {
+    if (typeof cols !== 'number' || baseW + COMPACT_GIT_OVERHEAD + branchW <= cols) {
         return { base, branch };
     }
     const avail = cols - COMPACT_GIT_OVERHEAD;
@@ -682,7 +683,7 @@ function renderCompactLine1(cwd, gitState, cols) {
         base = fitted.base;
         gitPart = formatBranch(fitted.branch);
     } else {
-        if (cols && visibleWidth(rawBase) + COMPACT_NOGIT_OVERHEAD > cols) {
+        if (typeof cols === 'number' && visibleWidth(rawBase) + COMPACT_NOGIT_OVERHEAD > cols) {
             base = truncateRight(rawBase, Math.max(1, cols - COMPACT_NOGIT_OVERHEAD));
         }
         gitPart = NO_GIT_SEG;
@@ -703,7 +704,7 @@ function normalizeCompactModel(model) {
 
 function joinCompactLine(segments, cols) {
     const line = segments.join(COMPACT_SEP);
-    return cols && visibleWidth(line) > cols ? segments.join(COMPACT_SHRINK_SEP) : line;
+    return typeof cols === 'number' && visibleWidth(line) > cols ? segments.join(COMPACT_SHRINK_SEP) : line;
 }
 
 function renderCompactLine2(model, effort, ctxPct, cost, fivePct, fiveReset, weekPct, cols) {
@@ -736,9 +737,10 @@ function main() {
 
     if (isCompactCols(cols)) {
         const gitState = readGitState(f.cwd, false);
+        const budgetCols = cols - COMPACT_INSET;
         const out =
-            renderCompactLine1(f.cwd, gitState, cols) + '\n' +
-            renderCompactLine2(f.model, f.effort, f.ctxPct, f.cost, f.fivePct, f.fiveReset, f.weekPct, cols) + '\n';
+            renderCompactLine1(f.cwd, gitState, budgetCols) + '\n' +
+            renderCompactLine2(f.model, f.effort, f.ctxPct, f.cost, f.fivePct, f.fiveReset, f.weekPct, budgetCols) + '\n';
         process.stdout.write(out);
         return;
     }

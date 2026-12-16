@@ -38,6 +38,9 @@ make_git_repo "$REPO_FAST" "main"
 REPO_BOTH_LONG="$TMP/both-long/phase1-log-standardization"
 make_git_repo "$REPO_BOTH_LONG" "$LONG_BRANCH"
 
+REPO_REAL_MOBILE="$TMP/real-mobile/phase1-log-standardization"
+make_git_repo "$REPO_REAL_MOBILE" "dev-seungho/phase1-log-standardization"
+
 REPO_SHORT_BASE="$TMP/short-base/my-app"
 make_git_repo "$REPO_SHORT_BASE" "$LONG_BRANCH"
 
@@ -187,69 +190,88 @@ assert_eq "fast path: COLUMNS=45 base(26) > 40% + main(4) -> untouched" \
     "$(plain_line "$OUT" 1)"
 
 # ============================================================================
-# 2. Overflow — both long (real-device COLUMNS=45): plain & exact ANSI
+# 2. Overflow — both long (effective=45 at COLUMNS=49): plain & exact ANSI
+#    + real-device reproduction (COLUMNS=48, effective=44)
 # ============================================================================
-run_fresh "{\"workspace\":{\"current_dir\":\"$REPO_BOTH_LONG\"}}" "$OUT" COLUMNS=45
-assert_eq "overflow both long: COLUMNS=45 plain" \
+run_fresh "{\"workspace\":{\"current_dir\":\"$REPO_BOTH_LONG\"}}" "$OUT" COLUMNS=49
+assert_eq "overflow both long: COLUMNS=49 (effective=45) plain" \
     "phase1-log-standa… · ⎇ …le-compact-statusline" \
     "$(plain_line "$OUT" 1)"
-assert_eq_ansi "overflow both long: COLUMNS=45 exact ANSI" \
+assert_eq_ansi "overflow both long: COLUMNS=49 (effective=45) exact ANSI" \
     $'\x1b[38;5;80m\x1b[1mphase1-log-standa…\x1b[0m \x1b[38;5;242m·\x1b[0m ⎇ \x1b[38;5;179m…le-compact-statusline\x1b[0m' \
     "$(raw_line "$OUT" 1)"
 
+run_fresh "{\"workspace\":{\"current_dir\":\"$REPO_REAL_MOBILE\"}}" "$OUT" COLUMNS=48
+assert_eq "real-device mobile: COLUMNS=48 (effective=44) plain" \
+    "phase1-log-stand… · ⎇ …1-log-standardization" \
+    "$(plain_line "$OUT" 1)"
+
 # ============================================================================
-# 3. Overflow — short base, long branch (COLUMNS=45)
+# 3. Overflow — short base, long branch (COLUMNS=49, effective=45)
 # ============================================================================
-run_fresh "{\"workspace\":{\"current_dir\":\"$REPO_SHORT_BASE\"}}" "$OUT" COLUMNS=45
-assert_eq "overflow short base + long branch: COLUMNS=45 plain" \
+run_fresh "{\"workspace\":{\"current_dir\":\"$REPO_SHORT_BASE\"}}" "$OUT" COLUMNS=49
+assert_eq "overflow short base + long branch: COLUMNS=49 (effective=45) plain" \
     "my-app · ⎇ …seungho/mobile-compact-statusline" \
     "$(plain_line "$OUT" 1)"
 
 # ============================================================================
-# 4. Overflow — long base, short branch (unused budget flows to base, COLUMNS=45)
+# 4. Overflow — long base, short branch (unused budget flows to base, COLUMNS=49, effective=45)
 # ============================================================================
-run_fresh "{\"workspace\":{\"current_dir\":\"$REPO_LONG_BASE\"}}" "$OUT" COLUMNS=45
-assert_eq "overflow long base + short branch: COLUMNS=45 plain" \
+run_fresh "{\"workspace\":{\"current_dir\":\"$REPO_LONG_BASE\"}}" "$OUT" COLUMNS=49
+assert_eq "overflow long base + short branch: COLUMNS=49 (effective=45) plain" \
     "very-long-workspace-directory-name-… · ⎇ main" \
     "$(plain_line "$OUT" 1)"
 
 # ============================================================================
-# 5. Overflow — non-git repo (COLUMNS=35, 16-cell fixed overhead)
+# 5. Overflow — non-git repo (COLUMNS=39, effective=35, 16-cell fixed overhead)
 # ============================================================================
-run_fresh "{\"workspace\":{\"current_dir\":\"$NOGIT_LONG\"}}" "$OUT" COLUMNS=35
-assert_eq "overflow non-git: COLUMNS=35 plain" \
+run_fresh "{\"workspace\":{\"current_dir\":\"$NOGIT_LONG\"}}" "$OUT" COLUMNS=39
+assert_eq "overflow non-git: COLUMNS=39 (effective=35) plain" \
     "very-long-non-git-… · (no git repo)" \
     "$(plain_line "$OUT" 1)"
 
 # ============================================================================
 # 6. CJK (Korean 2-cell) visible width & odd/even cell boundaries
 # ============================================================================
-run_fresh "{\"workspace\":{\"current_dir\":\"$REPO_CJK_MIXED\"}}" "$OUT" COLUMNS=30
-assert_eq "cjk git: COLUMNS=30 mixed Hangul+ASCII base + long branch" \
+run_fresh "{\"workspace\":{\"current_dir\":\"$REPO_CJK_MIXED\"}}" "$OUT" COLUMNS=34
+assert_eq "cjk git: COLUMNS=34 (effective=30) mixed Hangul+ASCII base + long branch" \
     "클로드-상태… · ⎇ …t-statusline" \
     "$(plain_line "$OUT" 1)"
 
-run_fresh "{\"workspace\":{\"current_dir\":\"$REPO_CJK_ODD\"}}" "$OUT" COLUMNS=29
-assert_eq "cjk git odd boundary: COLUMNS=29 pure Hangul base + long branch" \
+run_fresh "{\"workspace\":{\"current_dir\":\"$REPO_CJK_ODD\"}}" "$OUT" COLUMNS=33
+assert_eq "cjk git odd boundary: COLUMNS=33 (effective=29) pure Hangul base + long branch" \
     "한글폴더이… · ⎇ …t-statusline" \
     "$(plain_line "$OUT" 1)"
 
-run_fresh "{\"workspace\":{\"current_dir\":\"$NOGIT_CJK_EVEN\"}}" "$OUT" COLUMNS=30
-assert_eq "cjk non-git even boundary: COLUMNS=30 pure Hangul base" \
+run_fresh "{\"workspace\":{\"current_dir\":\"$NOGIT_CJK_EVEN\"}}" "$OUT" COLUMNS=34
+assert_eq "cjk non-git even boundary: COLUMNS=34 (effective=30) pure Hangul base" \
     "한글폴더이름… · (no git repo)" \
     "$(plain_line "$OUT" 1)"
 
 # ============================================================================
 # 7. Very narrow / extreme COLUMNS safety
 # ============================================================================
-assert_narrow_safe "narrow git: COLUMNS=10 -> pha… · ⎇ …" \
-    "$REPO_BOTH_LONG" 10 "pha… · ⎇ …"
+assert_narrow_safe "narrow git: COLUMNS=14 (effective=10) -> pha… · ⎇ …" \
+    "$REPO_BOTH_LONG" 14 "pha… · ⎇ …"
 
-assert_narrow_safe "narrow git: COLUMNS=5 (avail=0) -> … · ⎇ …" \
-    "$REPO_BOTH_LONG" 5 "… · ⎇ …"
+assert_narrow_safe "narrow git: COLUMNS=9 (effective=5, avail=0) -> … · ⎇ …" \
+    "$REPO_BOTH_LONG" 9 "… · ⎇ …"
 
-assert_narrow_safe "narrow non-git: COLUMNS=10 (avail=-6) -> … · (no git repo)" \
-    "$NOGIT_LONG" 10 "… · (no git repo)"
+assert_narrow_safe "narrow non-git: COLUMNS=14 (effective=10, avail=-6) -> … · (no git repo)" \
+    "$NOGIT_LONG" 14 "… · (no git repo)"
+
+E_COLS4_JSON=$(printf '{"model":{"display_name":"Opus 4.7"},"effort":{"level":"high"},"workspace":{"current_dir":"%s"},"context_window":{"used_percentage":64,"total_input_tokens":128000,"context_window_size":200000},"cost":{"total_cost_usd":3.4},"rate_limits":{"five_hour":{"used_percentage":54},"seven_day":{"used_percentage":14}}}' "$REPO_BOTH_LONG")
+run_fresh "$E_COLS4_JSON" "$OUT" COLUMNS=4
+if [ "$(line_count "$OUT")" != "2" ]; then
+    bad "extreme COLUMNS=4 (budgetCols=0) -> 2 lines, Line 1 & Line 2 safe" "expected 2 lines, got $(line_count "$OUT")"
+else
+    assert_eq "extreme COLUMNS=4 (budgetCols=0) Line 1 -> … · ⎇ …" \
+        "… · ⎇ …" \
+        "$(plain_line "$OUT" 1)"
+    assert_eq "extreme COLUMNS=4 (budgetCols=0) Line 2 -> shrunk to ' '" \
+        "Opus 4.7(H) 64% \$3.40 5h 54% W 14%" \
+        "$(plain_line "$OUT" 2)"
+fi
 
 # ============================================================================
 # 8. 4-line mode untouched (COLUMNS=80 and COLUMNS unset)
@@ -383,47 +405,61 @@ E5_ALERT_JSON=$(printf '{"model":{"display_name":"Sonnet 4.6"},"effort":{"level"
 
 E5_NORM_JSON=$(printf '{"model":{"display_name":"Sonnet 4.6 [1M]"},"effort":{"level":"high"},"workspace":{"current_dir":"%s"},"context_window":{"used_percentage":34,"total_input_tokens":68000,"context_window_size":200000},"cost":{"total_cost_usd":1.23},"rate_limits":{"five_hour":{"used_percentage":22,"resets_at":%s},"seven_day":{"used_percentage":12}}}' "$NOGIT_LONG" "$E5_RESET_2H")
 
-# 4.1 Fits with room (COLUMNS=45, 40 <= 45) — keeps ' · '
-run_fresh "$E5_OPUS_JSON" "$E5_OUT" COLUMNS=45
-assert_eq "e5 fits with room: COLUMNS=45 (40 <= 45) keeps ' · '" \
+# 4.1 Fits with room (COLUMNS=49, effective=45, 40 <= 45) — keeps ' · '
+run_fresh "$E5_OPUS_JSON" "$E5_OUT" COLUMNS=49
+assert_eq "e5 fits with room: COLUMNS=49 (effective=45, 40 <= 45) keeps ' · '" \
     "Opus 4.7(H) 64% · \$3.40 · 5h 54% · W 14%" \
     "$(plain_line "$E5_OUT" 2)"
 
-# 4.2 Exact boundary (COLUMNS=40, 40 === 40) — keeps ' · '
-run_fresh "$E5_OPUS_JSON" "$E5_OUT" COLUMNS=40
-assert_eq "e5 exact boundary: COLUMNS=40 (40 === 40) keeps ' · '" \
+# 4.2 Exact boundary (COLUMNS=44, effective=40, 40 === 40) — keeps ' · '
+run_fresh "$E5_OPUS_JSON" "$E5_OUT" COLUMNS=44
+assert_eq "e5 exact boundary: COLUMNS=44 (effective=40, 40 === 40) keeps ' · '" \
     "Opus 4.7(H) 64% · \$3.40 · 5h 54% · W 14%" \
     "$(plain_line "$E5_OUT" 2)"
 
-# 4.3 Boundary overflow by 1 (COLUMNS=39, 40 > 39) — shrinks to ' '
-run_fresh "$E5_OPUS_JSON" "$E5_OUT" COLUMNS=39
-assert_eq "e5 boundary overflow by 1: COLUMNS=39 (40 > 39) shrinks to ' '" \
+# 4.3 Boundary overflow by 1 (COLUMNS=43, effective=39, 40 > 39) — shrinks to ' '
+run_fresh "$E5_OPUS_JSON" "$E5_OUT" COLUMNS=43
+assert_eq "e5 boundary overflow by 1: COLUMNS=43 (effective=39, 40 > 39) shrinks to ' '" \
     "Opus 4.7(H) 64% \$3.40 5h 54% W 14%" \
     "$(plain_line "$E5_OUT" 2)"
 
-# 4.4 Real-device multi-alert overflow (COLUMNS=45, 47 > 45 -> 41 <= 45): plain & exact ANSI
-run_fresh "$E5_ALERT_JSON" "$E5_OUT" COLUMNS=45
-assert_eq "e5 multi-alert overflow: COLUMNS=45 plain" \
+# 4.4 Real-device multi-alert overflow (COLUMNS=49, effective=45, 47 > 45 -> 41 <= 45): plain & exact ANSI
+run_fresh "$E5_ALERT_JSON" "$E5_OUT" COLUMNS=49
+assert_eq "e5 multi-alert overflow: COLUMNS=49 (effective=45) plain" \
     "Sonnet 4.6(XH) 92%! \$11.26! 5h 88%! W 76%" \
     "$(plain_line "$E5_OUT" 2)"
-assert_eq_ansi "e5 multi-alert overflow: COLUMNS=45 exact ANSI" \
+assert_eq_ansi "e5 multi-alert overflow: COLUMNS=49 (effective=45) exact ANSI" \
     $'\x1b[38;5;218mSonnet 4.6\x1b[0m\x1b[38;5;246m(XH)\x1b[0m \x1b[38;5;203m\x1b[1m92%\x1b[0m! $\x1b[38;5;203m\x1b[1m11.26\x1b[0m! 5h \x1b[38;5;203m88%\x1b[0m! W \x1b[38;5;179m76%\x1b[0m' \
     "$(raw_line "$E5_OUT" 2)"
 
+# 4.4b Real-device mobile reproduction (COLUMNS=48, effective=44): multi-alert shrinks, standard keeps ' · '
+run_fresh "$E5_ALERT_JSON" "$E5_OUT" COLUMNS=48
+assert_eq "e5 real-device mobile multi-alert: COLUMNS=48 (effective=44, 47 > 44) plain" \
+    "Sonnet 4.6(XH) 92%! \$11.26! 5h 88%! W 76%" \
+    "$(plain_line "$E5_OUT" 2)"
+assert_eq_ansi "e5 real-device mobile multi-alert: COLUMNS=48 (effective=44, 47 > 44) exact ANSI" \
+    $'\x1b[38;5;218mSonnet 4.6\x1b[0m\x1b[38;5;246m(XH)\x1b[0m \x1b[38;5;203m\x1b[1m92%\x1b[0m! $\x1b[38;5;203m\x1b[1m11.26\x1b[0m! 5h \x1b[38;5;203m88%\x1b[0m! W \x1b[38;5;179m76%\x1b[0m' \
+    "$(raw_line "$E5_OUT" 2)"
+
+run_fresh "$E5_OPUS_JSON" "$E5_OUT" COLUMNS=48
+assert_eq "e5 real-device mobile standard: COLUMNS=48 (effective=44, 40 <= 44) keeps ' · '" \
+    "Opus 4.7(H) 64% · \$3.40 · 5h 54% · W 14%" \
+    "$(plain_line "$E5_OUT" 2)"
+
 # 4.5 Interaction with E-3 normalization (normalized width 42 governs shrink)
-run_fresh "$E5_NORM_JSON" "$E5_OUT" COLUMNS=45
-assert_eq "e5 + e3 normalized fits: COLUMNS=45 (42 <= 45) keeps ' · '" \
+run_fresh "$E5_NORM_JSON" "$E5_OUT" COLUMNS=46
+assert_eq "e5 + e3 normalized fits: COLUMNS=46 (effective=42, 42 <= 42) keeps ' · '" \
     "Sonnet 4.6(H) 34% · \$1.23 · 5h 22% · W 12%" \
     "$(plain_line "$E5_OUT" 2)"
 
-run_fresh "$E5_NORM_JSON" "$E5_OUT" COLUMNS=41
-assert_eq "e5 + e3 normalized overflow: COLUMNS=41 (42 > 41) shrinks to ' '" \
+run_fresh "$E5_NORM_JSON" "$E5_OUT" COLUMNS=45
+assert_eq "e5 + e3 normalized overflow: COLUMNS=45 (effective=41, 42 > 41) shrinks to ' '" \
     "Sonnet 4.6(H) 34% \$1.23 5h 22% W 12%" \
     "$(plain_line "$E5_OUT" 2)"
 
-# 4.6 Extreme narrow width (COLUMNS=30) — shrinks separators only, preserves all 8 core items
-run_fresh "$E5_ALERT_JSON" "$E5_OUT" COLUMNS=30
-assert_eq "e5 extreme narrow: COLUMNS=30 preserves all 8 core items" \
+# 4.6 Extreme narrow width (COLUMNS=34, effective=30) — shrinks separators only, preserves all 8 core items
+run_fresh "$E5_ALERT_JSON" "$E5_OUT" COLUMNS=34
+assert_eq "e5 extreme narrow: COLUMNS=34 (effective=30) preserves all 8 core items" \
     "Sonnet 4.6(XH) 92%! \$11.26! 5h 88%! W 76%" \
     "$(plain_line "$E5_OUT" 2)"
 

@@ -13,6 +13,11 @@
   지정해도 `0 < COLUMNS < 65`에서는 2줄 모드가 우선합니다.
 - 2줄 미니멀 레이아웃과 캐시 비오염을 검증하는 `integration-compact` 통합
   테스트.
+- Compact 1줄째 `COLUMNS` 폭 예산 배분 및 브랜치 앞 말줄임(한글/CJK 2셀 폭 지원).
+- Compact 2줄째 모델명 컨텍스트 태그(` [1M]`, ` (1M context)`) 및 `Claude ` 접두어 정규화.
+- Compact 2줄째 `COLUMNS` 초과 시 ` · ` 구분자 단일 공백 수축.
+- `CCSL_COMPACT_COLS` 임계 폭 환경변수(기본 65, `0` 이하 비활성화).
+- `integration-compact-safeguards` 통합 테스트(63개 케이스).
 
 ### 변경
 - 디렉터리별 5초 git 캐시(`git-v2-*.cache`)에 완성된 Line 2 ANSI 문자열

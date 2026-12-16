@@ -45,8 +45,7 @@ function parseCols() {
     return Number.isFinite(cols) && cols > 0 ? cols : null;
 }
 
-function isCompactCols() {
-    const cols = parseCols();
+function isCompactCols(cols) {
     return cols !== null && cols < COMPACT_COLS;
 }
 
@@ -145,41 +144,54 @@ function pad3(n) {
     return String(n).padStart(3, ' ');
 }
 
+// ----------------------------------
+// Visible width & truncation — ANSI-aware, surrogate-safe East Asian Wide
+// ----------------------------------
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
+const ELLIPSIS = '…';
 
 function stripAnsi(str) {
     return String(str).replace(ANSI_RE, '');
 }
 
+function isZeroWidthCodePoint(cp) {
+    return (
+        cp < 0x20 ||
+        (cp >= 0x7f && cp < 0xa0) ||
+        (cp >= 0x0300 && cp <= 0x036f) || // Combining Diacritical Marks
+        (cp >= 0xfe00 && cp <= 0xfe0f) || // Variation Selectors
+        cp === 0x200d                     // Zero Width Joiner
+    );
+}
+
+function isWideCodePoint(cp) {
+    return (
+        (cp >= 0x1100 && cp <= 0x115f) || // Hangul Jamo init
+        (cp >= 0x2329 && cp <= 0x232a) || // Angle brackets
+        (cp >= 0x2e80 && cp <= 0x303e) || // CJK Radicals & Symbols
+        (cp >= 0x3040 && cp <= 0x33ff) || // Kana, Hangul Compat, CJK Compat
+        (cp >= 0x3400 && cp <= 0x4dbf) || // CJK Unified Ideographs Ext A
+        (cp >= 0x4e00 && cp <= 0xa4cf) || // CJK Unified Ideographs & Yi
+        (cp >= 0xa960 && cp <= 0xa97f) || // Hangul Jamo Extended-A
+        (cp >= 0xac00 && cp <= 0xd7a3) || // Hangul Syllables
+        (cp >= 0xf900 && cp <= 0xfaff) || // CJK Compatibility Ideographs
+        (cp >= 0xfe10 && cp <= 0xfe19) || // Vertical forms
+        (cp >= 0xfe30 && cp <= 0xfe6f) || // CJK Compatibility Forms
+        (cp >= 0xff00 && cp <= 0xff60) || // Fullwidth Forms
+        (cp >= 0xffe0 && cp <= 0xffe6) || // Fullwidth Symbol Variants
+        (cp >= 0x1f300 && cp <= 0x1f9ff) || // Pictographs & Emoji
+        (cp >= 0x20000 && cp <= 0x3fffd)    // CJK Unified Ideographs Ext B+
+    );
+}
+
 function charWidth(cp) {
-    if (cp < 0x20 || (cp >= 0x7f && cp < 0xa0)) return 0;
-    if ((cp >= 0x0300 && cp <= 0x036f) || (cp >= 0xfe00 && cp <= 0xfe0f) || cp === 0x200d) return 0;
-    if (
-        (cp >= 0x1100 && cp <= 0x115f) ||
-        (cp >= 0x2329 && cp <= 0x232a) ||
-        (cp >= 0x2e80 && cp <= 0x303e) ||
-        (cp >= 0x3040 && cp <= 0x33ff) ||
-        (cp >= 0x3400 && cp <= 0x4dbf) ||
-        (cp >= 0x4e00 && cp <= 0xa4cf) ||
-        (cp >= 0xa960 && cp <= 0xa97f) ||
-        (cp >= 0xac00 && cp <= 0xd7a3) ||
-        (cp >= 0xf900 && cp <= 0xfaff) ||
-        (cp >= 0xfe10 && cp <= 0xfe19) ||
-        (cp >= 0xfe30 && cp <= 0xfe6f) ||
-        (cp >= 0xff00 && cp <= 0xff60) ||
-        (cp >= 0xffe0 && cp <= 0xffe6) ||
-        (cp >= 0x1f300 && cp <= 0x1f9ff) ||
-        (cp >= 0x20000 && cp <= 0x3fffd)
-    ) {
-        return 2;
-    }
-    return 1;
+    if (isZeroWidthCodePoint(cp)) return 0;
+    return isWideCodePoint(cp) ? 2 : 1;
 }
 
 function visibleWidth(str) {
-    const plain = stripAnsi(str);
     let w = 0;
-    for (const ch of plain) {
+    for (const ch of stripAnsi(str)) {
         w += charWidth(ch.codePointAt(0));
     }
     return w;
@@ -187,7 +199,7 @@ function visibleWidth(str) {
 
 function truncateRight(str, maxCols) {
     if (visibleWidth(str) <= maxCols) return str;
-    if (maxCols <= 1) return '…';
+    if (maxCols <= 1) return ELLIPSIS;
     const limit = maxCols - 1;
     let out = '';
     let w = 0;
@@ -197,12 +209,12 @@ function truncateRight(str, maxCols) {
         out += ch;
         w += cw;
     }
-    return out + '…';
+    return out + ELLIPSIS;
 }
 
 function truncateLeft(str, maxCols) {
     if (visibleWidth(str) <= maxCols) return str;
-    if (maxCols <= 1) return '…';
+    if (maxCols <= 1) return ELLIPSIS;
     const limit = maxCols - 1;
     const chars = Array.from(str);
     let w = 0;
@@ -213,7 +225,7 @@ function truncateLeft(str, maxCols) {
         w += cw;
         start = i;
     }
-    return '…' + chars.slice(start).join('');
+    return ELLIPSIS + chars.slice(start).join('');
 }
 
 // ----------------------------------
@@ -624,10 +636,32 @@ function extract(data) {
 // ----------------------------------
 // Compact layout (0 < COLUMNS < 65) — 2-line minimal layout
 // ----------------------------------
+const COMPACT_BASE_RATIO = 0.4;
+const COMPACT_GIT_OVERHEAD = visibleWidth(COMPACT_SEP + formatBranch(''));
+const COMPACT_NOGIT_OVERHEAD = visibleWidth(COMPACT_SEP + NO_GIT_SEG);
+
 function abbrEffort(effort) {
     const s = String(effort ?? '').trim().toLowerCase();
     if (!s) return '';
     return EFFORT_ABBR[s] ?? s[0].toUpperCase();
+}
+
+function fitCompactGit(base, branch, cols) {
+    const baseW = visibleWidth(base);
+    const branchW = visibleWidth(branch);
+    if (!cols || baseW + COMPACT_GIT_OVERHEAD + branchW <= cols) {
+        return { base, branch };
+    }
+    const avail = cols - COMPACT_GIT_OVERHEAD;
+    if (avail <= 0) {
+        return { base: ELLIPSIS, branch: ELLIPSIS };
+    }
+    const baseCap = Math.floor(cols * COMPACT_BASE_RATIO);
+    const maxBase = Math.min(baseW, Math.max(1, avail - 1));
+    const baseBudget = Math.max(1, Math.min(Math.max(baseCap, avail - branchW), maxBase));
+    const fittedBase = truncateRight(base, baseBudget);
+    const branchBudget = Math.max(1, avail - visibleWidth(fittedBase));
+    return { base: fittedBase, branch: truncateLeft(branch, branchBudget) };
 }
 
 function renderCompactLine1(cwd, gitState, cols) {
@@ -636,30 +670,20 @@ function renderCompactLine1(cwd, gitState, cols) {
     if (home && (p === home || p.startsWith(home + path.sep) || p.startsWith(home + '/'))) {
         p = '~' + p.slice(home.length);
     }
-    let base = path.parse(p).base || p;
+    const rawBase = path.parse(p).base || p;
+    let base = rawBase;
+    let gitPart;
     if (gitState.isRepo) {
-        let branch = gitState.branch;
-        const baseW = visibleWidth(base);
-        const branchW = visibleWidth(branch);
-        if (cols && baseW + 5 + branchW > cols) {
-            const avail = cols - 5;
-            if (avail <= 0) {
-                base = '…';
-                branch = '…';
-            } else {
-                const baseCap = Math.floor(cols * 0.4);
-                const baseBudget = Math.max(1, Math.min(Math.max(baseCap, avail - branchW), baseW, Math.max(1, avail - 1)));
-                base = truncateRight(base, baseBudget);
-                const branchBudget = Math.max(1, avail - visibleWidth(base));
-                branch = truncateLeft(branch, branchBudget);
-            }
+        const fitted = fitCompactGit(rawBase, gitState.branch, cols);
+        base = fitted.base;
+        gitPart = formatBranch(fitted.branch);
+    } else {
+        if (cols && visibleWidth(rawBase) + COMPACT_NOGIT_OVERHEAD > cols) {
+            base = truncateRight(rawBase, Math.max(1, cols - COMPACT_NOGIT_OVERHEAD));
         }
-        return `${C.FG_CYAN}${C.BOLD}${base}${C.RESET}${COMPACT_SEP}${formatBranch(branch)}`;
+        gitPart = NO_GIT_SEG;
     }
-    if (cols && visibleWidth(base) + 16 > cols) {
-        base = truncateRight(base, Math.max(1, cols - 16));
-    }
-    return `${C.FG_CYAN}${C.BOLD}${base}${C.RESET}${COMPACT_SEP}${NO_GIT_SEG}`;
+    return `${C.FG_CYAN}${C.BOLD}${base}${C.RESET}${COMPACT_SEP}${gitPart}`;
 }
 
 function renderCompactLine2(model, effort, ctxPct, cost, fivePct, fiveReset, weekPct) {
@@ -688,11 +712,12 @@ function renderCompactLine2(model, effort, ctxPct, cost, fivePct, fiveReset, wee
 function main() {
     const data = parseInput();
     const f = extract(data);
+    const cols = parseCols();
 
-    if (isCompactCols()) {
+    if (isCompactCols(cols)) {
         const gitState = readGitState(f.cwd, false);
         const out =
-            renderCompactLine1(f.cwd, gitState, parseCols()) + '\n' +
+            renderCompactLine1(f.cwd, gitState, cols) + '\n' +
             renderCompactLine2(f.model, f.effort, f.ctxPct, f.cost, f.fivePct, f.fiveReset, f.weekPct) + '\n';
         process.stdout.write(out);
         return;

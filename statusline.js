@@ -7,11 +7,15 @@
 // Cross-platform (Win/Linux/macOS) port of statusline.sh. Runtime: Node ≥18.
 // Zero npm deps: only built-ins (fs, os, path, child_process).
 //
-// Layout:
+// Layout (COLUMNS ≥ CCSL_COMPACT_COLS or unset; 5-cell bars when < 100 cols):
 //   Line 1: Filesystem  — cwd (dim prefix + bold basename)
-//   Line 2: Git         — ⌥ worktree(conditional) · ⎇ branch · ✓/± status
-//   Line 3: AI          — ✦ model · context bar pct · used/max · @ tenancy(conditional)
+//   Line 2: Git         — ⌥ worktree(conditional) · ⎇ branch · ✓/± status · PR?
+//   Line 3: AI          — ✦ model (effort?) · context bar pct · used/max · ⚡ cache? · @ tenancy?
 //   Line 4: Resources   — $ cost · Spend?(bar pct) · 5h bar pct (reset) · Week bar pct (reset)
+//
+// Compact layout (0 < COLUMNS < CCSL_COMPACT_COLS, default 65, <= 0 disables):
+//   Line 1: Location    — basename · ⎇ branch | (no git repo) (COLUMNS width-budgeted)
+//   Line 2: Status      — model(effort?) ctx% · $cost · 5h % · W % (normalized model, shrinks sep on overflow)
 // ============================================================================
 
 'use strict';
@@ -26,19 +30,32 @@ const { spawnSync } = require('child_process');
 // ----------------------------------
 const numEnv = (k, d) => {
     const v = process.env[k];
-    if (v === undefined || v === '') return d;
+    if (v === undefined || v.trim() === '') return d;
     const n = Number(v);
     return Number.isFinite(n) ? n : d;
 };
 
+const DEFAULT_COMPACT_COLS = 65;
+// Claude Code reserves 4 horizontal cells (2 left + 2 right) around statusLine even with padding: 0.
+const COMPACT_INSET = 4;
+const NARROW_COLS = 100;
+
+function parseCols() {
+    const raw = process.env.COLUMNS;
+    if (raw === undefined || raw.trim() === '') return null;
+    const cols = Number(raw);
+    return Number.isFinite(cols) && cols > 0 ? cols : null;
+}
+
 // Bar width: CCSL_BAR_WIDTH wins; otherwise 5 cells when the terminal
 // (COLUMNS, passed by CC) is narrower than 100 columns, else 10.
 function defaultBarWidth() {
-    const cols = Number(process.env.COLUMNS);
-    return Number.isFinite(cols) && cols > 0 && cols < 100 ? 5 : 10;
+    const cols = parseCols();
+    return cols !== null && cols < NARROW_COLS ? 5 : 10;
 }
 
 const CFG = {
+    COMPACT_COLS:   numEnv('CCSL_COMPACT_COLS', DEFAULT_COMPACT_COLS),
     BAR_WIDTH:      numEnv('CCSL_BAR_WIDTH', defaultBarWidth()),
     CTX_WARN:       numEnv('CCSL_CTX_WARN', 50),
     CTX_CRIT:       numEnv('CCSL_CTX_CRIT', 80),
@@ -48,6 +65,14 @@ const CFG = {
     COST_CRIT:      process.env.CCSL_COST_CRIT ?? '5.0',
     GIT_TIMEOUT:    numEnv('CCSL_GIT_TIMEOUT', 1),
 };
+
+function isCompactCols(cols) {
+    return cols !== null && CFG.COMPACT_COLS > 0 && cols < CFG.COMPACT_COLS;
+}
+
+function compactBudgetCols(cols) {
+    return cols - COMPACT_INSET;
+}
 
 // ----------------------------------
 // ANSI colors
@@ -68,6 +93,11 @@ const C = {
 };
 
 const SEP = `  ${C.FG_SEP}·${C.RESET}  `;
+const COMPACT_SEP = ` ${C.FG_SEP}·${C.RESET} `;
+const COMPACT_SHRINK_SEP = ' ';
+const NO_GIT_SEG = `${C.FG_DIM}(no git repo)${C.RESET}`;
+const EFFORT_ABBR = { low: 'L', medium: 'M', high: 'H', xhigh: 'XH', max: 'MX' };
+const hasVal = (v) => v !== '' && v !== null && v !== undefined;
 
 // ----------------------------------
 // Helpers
@@ -120,6 +150,90 @@ function truncWt(name) {
 
 function pad3(n) {
     return String(n).padStart(3, ' ');
+}
+
+// ----------------------------------
+// Visible width & truncation — ANSI-aware, surrogate-safe East Asian Wide
+// ----------------------------------
+const ANSI_RE = /\x1b\[[0-9;]*m/g;
+const ELLIPSIS = '…';
+
+function stripAnsi(str) {
+    return String(str).replace(ANSI_RE, '');
+}
+
+function isZeroWidthCodePoint(cp) {
+    return (
+        cp < 0x20 ||
+        (cp >= 0x7f && cp < 0xa0) ||
+        (cp >= 0x0300 && cp <= 0x036f) || // Combining Diacritical Marks
+        (cp >= 0xfe00 && cp <= 0xfe0f) || // Variation Selectors
+        cp === 0x200d                     // Zero Width Joiner
+    );
+}
+
+function isWideCodePoint(cp) {
+    return (
+        (cp >= 0x1100 && cp <= 0x115f) || // Hangul Jamo init
+        (cp >= 0x2329 && cp <= 0x232a) || // Angle brackets
+        (cp >= 0x2e80 && cp <= 0x303e) || // CJK Radicals & Symbols
+        (cp >= 0x3040 && cp <= 0x33ff) || // Kana, Hangul Compat, CJK Compat
+        (cp >= 0x3400 && cp <= 0x4dbf) || // CJK Unified Ideographs Ext A
+        (cp >= 0x4e00 && cp <= 0xa4cf) || // CJK Unified Ideographs & Yi
+        (cp >= 0xa960 && cp <= 0xa97f) || // Hangul Jamo Extended-A
+        (cp >= 0xac00 && cp <= 0xd7a3) || // Hangul Syllables
+        (cp >= 0xf900 && cp <= 0xfaff) || // CJK Compatibility Ideographs
+        (cp >= 0xfe10 && cp <= 0xfe19) || // Vertical forms
+        (cp >= 0xfe30 && cp <= 0xfe6f) || // CJK Compatibility Forms
+        (cp >= 0xff00 && cp <= 0xff60) || // Fullwidth Forms
+        (cp >= 0xffe0 && cp <= 0xffe6) || // Fullwidth Symbol Variants
+        (cp >= 0x1f300 && cp <= 0x1f9ff) || // Pictographs & Emoji
+        (cp >= 0x20000 && cp <= 0x3fffd)    // CJK Unified Ideographs Ext B+
+    );
+}
+
+function charWidth(cp) {
+    if (isZeroWidthCodePoint(cp)) return 0;
+    return isWideCodePoint(cp) ? 2 : 1;
+}
+
+function visibleWidth(str) {
+    let w = 0;
+    for (const ch of stripAnsi(str)) {
+        w += charWidth(ch.codePointAt(0));
+    }
+    return w;
+}
+
+function truncateRight(str, maxCols) {
+    if (visibleWidth(str) <= maxCols) return str;
+    if (maxCols <= 1) return ELLIPSIS;
+    const limit = maxCols - 1;
+    let out = '';
+    let w = 0;
+    for (const ch of str) {
+        const cw = charWidth(ch.codePointAt(0));
+        if (w + cw > limit) break;
+        out += ch;
+        w += cw;
+    }
+    return out + ELLIPSIS;
+}
+
+function truncateLeft(str, maxCols) {
+    if (visibleWidth(str) <= maxCols) return str;
+    if (maxCols <= 1) return ELLIPSIS;
+    const limit = maxCols - 1;
+    const chars = Array.from(str);
+    let w = 0;
+    let start = chars.length;
+    for (let i = chars.length - 1; i >= 0; i--) {
+        const cw = charWidth(chars[i].codePointAt(0));
+        if (w + cw > limit) break;
+        w += cw;
+        start = i;
+    }
+    return ELLIPSIS + chars.slice(start).join('');
 }
 
 // ----------------------------------
@@ -247,9 +361,10 @@ function cacheDir() {
     return path.join(os.tmpdir(), `claude-code-statusline-${user}`);
 }
 
-function computeLine2(cwd, wtName) {
-    if (gitSafe(cwd, ['rev-parse', '--git-dir']) === null) {
-        return `${C.FG_DIM}(no git repo)${C.RESET}`;
+function computeGitState(cwd, needFull = true) {
+    const gitDir = gitSafe(cwd, ['rev-parse', '--git-dir']);
+    if (gitDir === null) {
+        return { isRepo: false, full: true };
     }
 
     let branch = gitSafe(cwd, ['symbolic-ref', '--short', 'HEAD'])
@@ -257,68 +372,95 @@ function computeLine2(cwd, wtName) {
         ?? '';
     if (!branch || branch === 'HEAD') branch = 'detached';
 
-    // Worktree — prefer CC-provided field, fall back to git-dir path pattern
-    let wtPart = '';
-    if (wtName) {
-        wtPart = `⌥ ${C.FG_LAVENDER}wt:${truncWt(wtName)}${C.RESET}${SEP}`;
-    } else {
-        const gitDir = gitSafe(cwd, ['rev-parse', '--git-dir']);
-        if (gitDir && gitDir.includes('/.git/worktrees/')) {
-            const wtRoot = gitSafe(cwd, ['rev-parse', '--show-toplevel']) || '';
-            const fallback = wtRoot.split('/').pop() || '';
-            wtPart = `⌥ ${C.FG_LAVENDER}wt:${truncWt(fallback)}${C.RESET}${SEP}`;
-        }
+    if (!needFull) {
+        return { isRepo: true, branch, full: false };
+    }
+
+    let wtFallback = '';
+    if (gitDir.includes('/.git/worktrees/')) {
+        const wtRoot = gitSafe(cwd, ['rev-parse', '--show-toplevel']) || '';
+        wtFallback = wtRoot.split('/').pop() || '';
     }
 
     // Dirty status
     const porcelain = gitSafe(cwd, ['status', '--porcelain']) ?? '';
-    let statusPart;
-    if (!porcelain) {
-        statusPart = `✓ ${C.FG_GREEN}clean${C.RESET}`;
-    } else {
-        const files = porcelain.split(/\r?\n/).filter(l => l.length > 0).length;
+    let dirtyFiles = 0;
+    let added = 0;
+    let deleted = 0;
+    if (porcelain) {
+        dirtyFiles = porcelain.split(/\r?\n/).filter(l => l.length > 0).length;
         const shortstat = gitSafe(cwd, ['diff', '--shortstat', 'HEAD']) ?? '';
         const addMatch = shortstat.match(/(\d+)\s+insertion/);
         const delMatch = shortstat.match(/(\d+)\s+deletion/);
-        const added = addMatch ? addMatch[1] : '0';
-        const deleted = delMatch ? delMatch[1] : '0';
-        statusPart = `± ${C.FG_RED}${files} files${C.RESET} ${C.FG_SEP}·${C.RESET} ${C.FG_GREEN}+${added}${C.RESET} ${C.FG_RED}−${deleted}${C.RESET}`;
+        added = addMatch ? Number(addMatch[1]) : 0;
+        deleted = delMatch ? Number(delMatch[1]) : 0;
     }
 
-    return `${wtPart}⎇ ${C.FG_YELLOW}${branch}${C.RESET}${SEP}${statusPart}`;
+    return { isRepo: true, branch, wtFallback, dirtyFiles, added, deleted, full: true };
 }
 
-function renderLine2(cwd, wtName) {
+function readGitState(cwd, needFull = true) {
     const key = cwd.replace(/[^a-zA-Z0-9_-]/g, '_');
     const dir = cacheDir();
-    const cacheFile = path.join(dir, `git-${key}.cache`);
+    const cacheFile = path.join(dir, `git-v2-${key}.cache`);
 
     // Cache hit
     try {
         const st = fs.statSync(cacheFile);
         const ageSec = (Date.now() - st.mtimeMs) / 1000;
         if (ageSec < CACHE_TTL) {
-            return fs.readFileSync(cacheFile, 'utf8');
+            const cached = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+            if (cached && typeof cached.isRepo === 'boolean') {
+                if (!cached.isRepo || cached.full || (!needFull && typeof cached.branch === 'string')) {
+                    return cached;
+                }
+            }
         }
-    } catch { /* miss */ }
+    } catch { /* miss or malformed JSON */ }
 
-    const out = computeLine2(cwd, wtName);
+    const state = computeGitState(cwd, needFull);
 
     // Best-effort atomic cache write (0700 perms on Unix; Windows ignores mode)
     try {
         fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
         const tmp = `${cacheFile}.tmp.${process.pid}`;
-        fs.writeFileSync(tmp, out);
+        fs.writeFileSync(tmp, JSON.stringify(state));
         fs.renameSync(tmp, cacheFile);
     } catch { /* ignore */ }
 
-    return out;
+    return state;
+}
+
+function formatBranch(branch) {
+    return `⎇ ${C.FG_YELLOW}${branch}${C.RESET}`;
+}
+
+function formatLine2(gitState, wtName) {
+    if (!gitState.isRepo) {
+        return NO_GIT_SEG;
+    }
+
+    // Worktree — prefer CC-provided field, fall back to git-dir path pattern
+    const effectiveWt = wtName || gitState.wtFallback;
+    const wtPart = effectiveWt
+        ? `⌥ ${C.FG_LAVENDER}wt:${truncWt(effectiveWt)}${C.RESET}${SEP}`
+        : '';
+
+    const statusPart = !gitState.dirtyFiles
+        ? `✓ ${C.FG_GREEN}clean${C.RESET}`
+        : `± ${C.FG_RED}${gitState.dirtyFiles} files${C.RESET} ${C.FG_SEP}·${C.RESET} ${C.FG_GREEN}+${gitState.added}${C.RESET} ${C.FG_RED}−${gitState.deleted}${C.RESET}`;
+
+    return `${wtPart}${formatBranch(gitState.branch)}${SEP}${statusPart}`;
+}
+
+function renderLine2(cwd, wtName) {
+    return formatLine2(readGitState(cwd), wtName);
 }
 
 // PR badge — appended outside the git cache so review-state changes show
 // immediately. CC sends `pr` only inside a repo with an open PR/MR.
 function prBadge(number, state, kind) {
-    if (number === '' || number === null || number === undefined) return '';
+    if (!hasVal(number)) return '';
     const colors = {
         approved: C.FG_GREEN, changes_requested: C.FG_RED, draft: C.FG_MUTED, '': C.FG_MUTED,
     };
@@ -355,21 +497,26 @@ function renderLine3(model, effort, ctxPct, ctxUsed, ctxMax, cacheWarm, cacheHit
 // ----------------------------------
 // Line 4 — cost · Spend · 5h · Week
 // ----------------------------------
-function formatCost(cost) {
+function evalCost(cost) {
     const ci = toCents(cost);
     const cw = toCents(CFG.COST_WARN);
     const cc = toCents(CFG.COST_CRIT);
-    let color, extra = '';
+    let color, crit = false;
     if (ci < cw) color = C.FG_GREEN;
     else if (ci < cc) color = C.FG_YELLOW;
-    else { color = C.FG_RED; extra = ' !'; }
+    else { color = C.FG_RED; crit = true; }
     const n = Number(cost);
     const shown = Number.isFinite(n) ? n.toFixed(2) : '0.00';
-    return `$ ${color}${C.BOLD}${shown}${C.RESET}${extra}`;
+    return { color, shown, crit };
+}
+
+function formatCost(cost) {
+    const { color, shown, crit } = evalCost(cost);
+    return `$ ${color}${C.BOLD}${shown}${C.RESET}${crit ? ' !' : ''}`;
 }
 
 function formatRemaining(resetEpoch) {
-    if (resetEpoch === '' || resetEpoch === null || resetEpoch === undefined) return '--';
+    if (!hasVal(resetEpoch)) return '--';
     // Future: if upstream switches to ISO8601 strings, allow Date.parse here.
     // While sh treats non-integer values as fallback "--", we mirror that.
     const ep = Number(resetEpoch);
@@ -382,6 +529,11 @@ function formatRemaining(resetEpoch) {
     return `${Math.floor(diff / 60)}m`;
 }
 
+function isResetSoon(remainStr) {
+    const m = remainStr.match(/^(\d+)m$/);
+    return Boolean(m && Number(m[1]) <= CFG.LIMIT_WARN_MIN);
+}
+
 function renderLine4(cost, spendPct, spendReset, spendUsed, spendLimit,
                      fivePct, fiveReset, weekPct, weekReset) {
     const costPart = formatCost(cost);
@@ -389,7 +541,7 @@ function renderLine4(cost, spendPct, spendReset, spendUsed, spendLimit,
     // Spend block — only behind a spend limit (Claude apps gateway, 2.1.251+).
     // Dollar figures are optional even when the block is present.
     let spendSeg = '';
-    if (spendPct !== '' && spendPct !== null && spendPct !== undefined) {
+    if (hasVal(spendPct)) {
         const parts = [];
         if (spendUsed !== '' && spendLimit !== '') {
             parts.push(`$${Math.round(Number(spendUsed))}/$${Math.round(Number(spendLimit))}`);
@@ -405,7 +557,7 @@ function renderLine4(cost, spendPct, spendReset, spendUsed, spendLimit,
     // 5h block
     const fiveRemainStr = formatRemaining(fiveReset);
     let fiveColor, fiveBar, fivePctStr;
-    if (fivePct !== '' && fivePct !== null && fivePct !== undefined) {
+    if (hasVal(fivePct)) {
         fiveColor = colorByPct(fivePct);
         fiveBar = makeBar(fivePct);
         fivePctStr = `${pad3(fivePct)}%`;
@@ -414,9 +566,7 @@ function renderLine4(cost, spendPct, spendReset, spendUsed, spendLimit,
         fiveBar = makeBar(0);
         fivePctStr = ' --%';
     }
-    let fiveExtra = '';
-    const fiveMin = fiveRemainStr.match(/^(\d+)m$/);
-    if (fiveMin && Number(fiveMin[1]) <= CFG.LIMIT_WARN_MIN) fiveExtra = ' !';
+    const fiveExtra = isResetSoon(fiveRemainStr) ? ' !' : '';
     let fiveRemainSeg = '';
     if (fiveRemainStr !== '--') {
         fiveRemainSeg = ` ${C.FG_SEP}(${C.FG_MUTED}${fiveRemainStr}${fiveExtra}${C.RESET}${C.FG_SEP})${C.RESET}`;
@@ -425,7 +575,7 @@ function renderLine4(cost, spendPct, spendReset, spendUsed, spendLimit,
     // Week block
     const weekRemainStr = formatRemaining(weekReset);
     let weekColor, weekBar, weekPctStr;
-    if (weekPct !== '' && weekPct !== null && weekPct !== undefined) {
+    if (hasVal(weekPct)) {
         weekColor = colorByPct(weekPct);
         weekBar = makeBar(weekPct);
         weekPctStr = `${pad3(weekPct)}%`;
@@ -492,11 +642,113 @@ function extract(data) {
 }
 
 // ----------------------------------
+// Compact layout (0 < COLUMNS < 65) — 2-line minimal layout
+// ----------------------------------
+const COMPACT_BASE_RATIO = 0.4;
+const COMPACT_GIT_OVERHEAD = visibleWidth(COMPACT_SEP + formatBranch(''));
+const COMPACT_NOGIT_OVERHEAD = visibleWidth(COMPACT_SEP + NO_GIT_SEG);
+const COMPACT_CTX_TAG_RE = /\s*(?:\[\s*\d+(?:\.\d+)?\s*[kKmM](?:\s+context)?\s*\]|\(\s*\d+(?:\.\d+)?\s*[kKmM](?:\s+context)?\s*\))/gi;
+const COMPACT_CLAUDE_PREFIX_RE = /^Claude\s+/i;
+
+function abbrEffort(effort) {
+    const s = String(effort ?? '').trim().toLowerCase();
+    if (!s) return '';
+    return EFFORT_ABBR[s] ?? s[0].toUpperCase();
+}
+
+function fitCompactGit(base, branch, budgetCols) {
+    const baseW = visibleWidth(base);
+    const branchW = visibleWidth(branch);
+    if (typeof budgetCols !== 'number' || baseW + COMPACT_GIT_OVERHEAD + branchW <= budgetCols) {
+        return { base, branch };
+    }
+    const avail = budgetCols - COMPACT_GIT_OVERHEAD;
+    if (avail <= 0) {
+        return { base: ELLIPSIS, branch: ELLIPSIS };
+    }
+    const baseCap = Math.floor(budgetCols * COMPACT_BASE_RATIO);
+    const maxBase = Math.min(baseW, Math.max(1, avail - 1));
+    const baseBudget = Math.max(1, Math.min(Math.max(baseCap, avail - branchW), maxBase));
+    const fittedBase = truncateRight(base, baseBudget);
+    const branchBudget = Math.max(1, avail - visibleWidth(fittedBase));
+    return { base: fittedBase, branch: truncateLeft(branch, branchBudget) };
+}
+
+function renderCompactLine1(cwd, gitState, budgetCols) {
+    let p = cwd;
+    const home = os.homedir();
+    if (home && (p === home || p.startsWith(home + path.sep) || p.startsWith(home + '/'))) {
+        p = '~' + p.slice(home.length);
+    }
+    const rawBase = path.parse(p).base || p;
+    let base = rawBase;
+    let gitPart;
+    if (gitState.isRepo) {
+        const fitted = fitCompactGit(rawBase, gitState.branch, budgetCols);
+        base = fitted.base;
+        gitPart = formatBranch(fitted.branch);
+    } else {
+        if (typeof budgetCols === 'number' && visibleWidth(rawBase) + COMPACT_NOGIT_OVERHEAD > budgetCols) {
+            base = truncateRight(rawBase, Math.max(1, budgetCols - COMPACT_NOGIT_OVERHEAD));
+        }
+        gitPart = NO_GIT_SEG;
+    }
+    return `${C.FG_CYAN}${C.BOLD}${base}${C.RESET}${COMPACT_SEP}${gitPart}`;
+}
+
+function normalizeCompactModel(model) {
+    const trimmed = String(model ?? '').trim();
+    const stripped = trimmed
+        .replace(COMPACT_CTX_TAG_RE, '')
+        .replace(/\s{2,}/g, ' ')
+        .trim()
+        .replace(COMPACT_CLAUDE_PREFIX_RE, '')
+        .trim();
+    return stripped || trimmed || 'Claude';
+}
+
+function joinCompactLine(segments, budgetCols) {
+    const line = segments.join(COMPACT_SEP);
+    return typeof budgetCols === 'number' && visibleWidth(line) > budgetCols ? segments.join(COMPACT_SHRINK_SEP) : line;
+}
+
+function renderCompactLine2(model, effort, ctxPct, cost, fivePct, fiveReset, weekPct, budgetCols) {
+    const abbr = abbrEffort(effort);
+    const modelSeg = `${C.FG_PINK}${normalizeCompactModel(model)}${C.RESET}${abbr ? `${C.FG_MUTED}(${abbr})${C.RESET}` : ''}`;
+    const ctxBang = ctxPct >= CFG.FIRE_THRESHOLD ? '!' : '';
+    const ctxSeg = `${colorByPct(ctxPct)}${C.BOLD}${ctxPct}%${C.RESET}${ctxBang}`;
+
+    const { color: costColor, shown: costShown, crit: costCrit } = evalCost(cost);
+    const costSeg = `$${costColor}${C.BOLD}${costShown}${C.RESET}${costCrit ? '!' : ''}`;
+
+    const fiveSeg = hasVal(fivePct)
+        ? `5h ${colorByPct(fivePct)}${fivePct}%${C.RESET}${isResetSoon(formatRemaining(fiveReset)) ? '!' : ''}`
+        : `${C.FG_MUTED}5h --%${C.RESET}`;
+
+    const weekSeg = hasVal(weekPct)
+        ? `W ${colorByPct(weekPct)}${weekPct}%${C.RESET}`
+        : `${C.FG_MUTED}W --%${C.RESET}`;
+
+    return joinCompactLine([`${modelSeg} ${ctxSeg}`, costSeg, fiveSeg, weekSeg], budgetCols);
+}
+
+// ----------------------------------
 // Main — catch-all so CC never sees a half-written line on unexpected throws
 // ----------------------------------
 function main() {
     const data = parseInput();
     const f = extract(data);
+    const cols = parseCols();
+
+    if (isCompactCols(cols)) {
+        const gitState = readGitState(f.cwd, false);
+        const budgetCols = compactBudgetCols(cols);
+        const out =
+            renderCompactLine1(f.cwd, gitState, budgetCols) + '\n' +
+            renderCompactLine2(f.model, f.effort, f.ctxPct, f.cost, f.fivePct, f.fiveReset, f.weekPct, budgetCols) + '\n';
+        process.stdout.write(out);
+        return;
+    }
 
     const out =
         renderLine1(f.cwd) + '\n' +

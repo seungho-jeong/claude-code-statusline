@@ -27,6 +27,7 @@ Instead of pausing work for `/usage`, `/context`, or `claude auth status`, just 
 - **`$` cost**: cumulative for the session. Color shifts at $2 and $5, highlighted with `!` when exceeded.
 - **`Spend` limit**: usage bar, %, dollars spent / limit and time until reset. Shown only for seats behind a spend limit (Claude Code 2.1.251+; dollar figures 2.1.284+).
 - **cwd, `⎇` git**: working directory, branch with dirty state (plus `⌥` worktree when applicable, names over 24 chars shortened with `…`, and an open PR badge like `#12 approved`, `!12` for GitLab MRs). Vim mode is left to Claude Code's own `-- INSERT --` indicator.
+- **Compact screens (`COLUMNS` < `CCSL_COMPACT_COLS`, default 65)**: on mobile or narrow terminals, drops all bars and switches to a 2-line minimal layout. Line 1 shows folder basename and `⎇` branch (truncating folder end and branch front on overflow while accounting for 2-cell CJK width). Line 2 strips model context tags (` [1M]`, ` (1M context)`) and leading `Claude ` prefix to keep essentials like `Opus 4.7(H) 64% · $3.40 · 5h 54% · W 14%`, shrinking ` · ` separators to single spaces if it still overflows.
 
 ## Install
 
@@ -115,7 +116,8 @@ Every threshold can be overridden via `CCSL_*` environment variables.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CCSL_BAR_WIDTH` | `10` (`5` when `COLUMNS` < 100) | Bar cell count. Auto-shrinks on narrow terminals unless set explicitly |
+| `CCSL_COMPACT_COLS` | `65` | Column threshold for the 2-line minimal layout. Set `<= 0` to disable auto-compact, or a positive number to switch below that width |
+| `CCSL_BAR_WIDTH` | `10` (`5` when `CCSL_COMPACT_COLS ≤ COLUMNS < 100`) | Bar cell count. Auto-shrinks on narrow terminals unless set explicitly; ignored when `0 < COLUMNS < CCSL_COMPACT_COLS` (2-line barless layout wins) |
 | `CCSL_CTX_WARN` | `50` | Context % yellow threshold |
 | `CCSL_CTX_CRIT` | `80` | Context % red threshold |
 | `CCSL_FIRE_THRESHOLD` | `90` | Context `!` threshold |
@@ -146,6 +148,8 @@ Example: `CCSL_CTX_WARN=30 claude`
 ./tests/integration-worktree.sh         # ⌥ worktree name truncation
 ./tests/integration-pr-badge.sh         # PR / MR badge on Line 2
 ./tests/integration-narrow.sh           # bar width follows COLUMNS unless CCSL_BAR_WIDTH is set
+./tests/integration-compact.sh          # 2-line minimal layout when 0 < COLUMNS < 65 + cache isolation
+./tests/integration-compact-safeguards.sh # 2-line width budget, model normalization, sep shrink, CCSL_COMPACT_COLS
 ./tests/integration-tenancy.sh          # @ personal/team from organizationType + seatTier
 ```
 

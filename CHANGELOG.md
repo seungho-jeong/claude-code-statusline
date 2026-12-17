@@ -6,6 +6,25 @@
 
 ## [Unreleased]
 
+### 추가
+- `COLUMNS`가 65 미만(양수)인 모바일·좁은 터미널에서 bar를 빼고 8개 핵심
+  항목만 2줄로 그리는 미니멀 레이아웃 자동 전환(1줄: 폴더명·`⎇` 브랜치,
+  2줄: 모델·effort 약어·컨텍스트 %·비용·`5h` %·`W` %). `CCSL_BAR_WIDTH`를
+  지정해도 `0 < COLUMNS < 65`에서는 2줄 모드가 우선합니다.
+- 2줄 미니멀 레이아웃과 캐시 비오염을 검증하는 `integration-compact` 통합
+  테스트.
+- Compact 1줄째 `COLUMNS` 폭 예산 배분 및 브랜치 앞 말줄임(Claude Code 좌우 4셀 여백 보정 `COLUMNS - 4`, 한글/CJK 2셀 폭 지원).
+- Compact 2줄째 모델명 컨텍스트 태그(` [1M]`, ` (1M context)`) 및 `Claude ` 접두어 정규화.
+- Compact 2줄째 유효 폭(`COLUMNS - 4`) 초과 시 ` · ` 구분자 단일 공백 수축.
+- `CCSL_COMPACT_COLS` 임계 폭 환경변수(기본 65, `0` 이하 비활성화).
+- `integration-compact-safeguards` 통합 테스트(69개 케이스).
+
+### 변경
+- 디렉터리별 5초 git 캐시(`git-v2-*.cache`)에 완성된 Line 2 ANSI 문자열
+  대신 원시 git 상태 JSON을 저장합니다. 같은 경로에서 4줄 레이아웃과 2줄
+  레이아웃 호출이 5초 안에 교차해도 출력이 섞이거나 정보가 누락되지
+  않습니다.
+
 ## [0.3.0] - 2026-10-30
 
 ### 제거

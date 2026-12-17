@@ -6,18 +6,26 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-17
+
+모바일과 좁은 터미널에서 화면 점유와 우측 잘림을 줄이는 2줄 컴팩트 레이아웃을 추가했습니다. PC(65칸 이상)에서의 기존 4줄 동작은 그대로 유지됩니다.
+
 ### 추가
 - `COLUMNS`가 65 미만(양수)인 모바일·좁은 터미널에서 bar를 빼고 8개 핵심
-  항목만 2줄로 그리는 미니멀 레이아웃 자동 전환(1줄: 폴더명·`⎇` 브랜치,
+  항목만 2줄로 그리는 컴팩트 레이아웃 자동 전환(1줄: 폴더명·`⎇` 브랜치,
   2줄: 모델·effort 약어·컨텍스트 %·비용·`5h` %·`W` %). `CCSL_BAR_WIDTH`를
-  지정해도 `0 < COLUMNS < 65`에서는 2줄 모드가 우선합니다.
-- 2줄 미니멀 레이아웃과 캐시 비오염을 검증하는 `integration-compact` 통합
-  테스트.
-- Compact 1줄째 `COLUMNS` 폭 예산 배분 및 브랜치 앞 말줄임(Claude Code 좌우 4셀 여백 보정 `COLUMNS - 4`, 한글/CJK 2셀 폭 지원).
-- Compact 2줄째 모델명 컨텍스트 태그(` [1M]`, ` (1M context)`) 및 `Claude ` 접두어 정규화.
-- Compact 2줄째 유효 폭(`COLUMNS - 4`) 초과 시 ` · ` 구분자 단일 공백 수축.
-- `CCSL_COMPACT_COLS` 임계 폭 환경변수(기본 65, `0` 이하 비활성화).
-- `integration-compact-safeguards` 통합 테스트(69개 케이스).
+  지정해도 컴팩트 구간에서는 2줄 모드가 우선합니다.
+- 컴팩트 1줄째 `COLUMNS` 폭 예산 배분 및 브랜치 앞 말줄임(Claude Code 좌우
+  4셀 여백 보정 `COLUMNS - 4`, 한글/CJK 2셀 폭 지원). 폴더명은 최대 40%로
+  제한하고 브랜치 앞부분을 `…`로 생략해 작업 슬러그를 보존합니다.
+- 컴팩트 2줄째 모델명 컨텍스트 태그(` [1M]`, ` (1M context)`) 및 `Claude `
+  접두어 정규화.
+- 컴팩트 2줄째 유효 폭(`COLUMNS - 4`) 초과 시 ` · ` 구분자를 단일 공백으로
+  자동 축소해 우측 `W` 항목 잘림을 방지합니다.
+- `CCSL_COMPACT_COLS` 임계 폭 환경변수(기본 `65`, `0` 이하면 자동 전환
+  비활성화).
+- 2줄 컴팩트 레이아웃과 폭 안전장치를 검증하는 통합 테스트 2종
+  (`integration-compact` 35건, `integration-compact-safeguards` 69건).
 
 ### 변경
 - 디렉터리별 5초 git 캐시(`git-v2-*.cache`)에 완성된 Line 2 ANSI 문자열
@@ -99,7 +107,8 @@ CLI에서 실제로 캡처한 페이로드로 검증했고, 두 런타임의 출
   HOME 없음 / 설치 백업 통합 테스트.
 - 영어·한국어 README.
 
-[Unreleased]: https://github.com/seungho-jeong/claude-code-statusline/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/seungho-jeong/claude-code-statusline/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/seungho-jeong/claude-code-statusline/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/seungho-jeong/claude-code-statusline/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/seungho-jeong/claude-code-statusline/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/seungho-jeong/claude-code-statusline/releases/tag/v0.1.0
